@@ -323,6 +323,8 @@ interface UI {
             const val NotificationSetting = "NotificationSetting"
             const val KugouLogin = "KugouLogin"
             const val KugouVipSignIn = "KugouVipSignIn"
+            const val NeteaseLogin = "NeteaseLogin"
+            const val NeteaseHome = "NeteaseHome"
             const val DataStorage = "DataStorage"
             const val ProgressiveBlurDemo = "ProgressiveBlurDemo"
 

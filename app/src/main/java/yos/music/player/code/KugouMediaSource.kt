@@ -37,6 +37,7 @@ import yos.music.player.data.repositories.QualityIntentResolver
 import yos.music.player.data.repositories.QualityTrace
 import yos.music.player.data.repositories.QualityVerdict
 import yos.music.player.data.repositories.KugouRepository
+import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.PlaybackRequestPurpose
 import yos.music.player.data.repositories.KugouNotLoggedInException
 import yos.music.player.data.repositories.KugouVerificationRequiredException
@@ -101,6 +102,15 @@ class KugouResolvingDataSource(
     private var activeBytesRead: Long = 0L
     override fun open(dataSpec: DataSpec): Long {
         val openedAt = SystemClock.elapsedRealtime()
+        if (dataSpec.uri.scheme == NeteaseRepository.PLACEHOLDER_SCHEME) {
+            val songId = dataSpec.uri.lastPathSegment
+                ?: throw IOException("网易云占位符 URI 缺少歌曲 id: ${dataSpec.uri}")
+            activeHash = songId
+            YosDiagnostics.log(
+                "OPEN_START", "source" to "netease", "id" to songId, "pos" to dataSpec.position
+            )
+            return openNetease(dataSpec, songId, openedAt)
+        }
         if (dataSpec.uri.scheme != KugouRepository.PLACEHOLDER_SCHEME) {
             // 本地文件与其它直链：不解析、不进缓存（不把本地文件再抄一份进缓存）
             selectChannel(online = false, preferDirect = false, cacheOnly = false)
@@ -130,6 +140,47 @@ class KugouResolvingDataSource(
         // 未整首缓存但有升级结论：按**升级后的档位**请求，剩余字节续写进同一份缓存，
         // 比整首重下 128K 更省（key 由实际档位决定，见 openResolved 里的 cacheKey）
         return openResolved(dataSpec, hash, decision, upgrade?.tier ?: decision.tier, openedAt)
+    }
+
+    /**
+     * 网易云歌曲的惰性解析。与酷狗共用同一套 HTTP 缓存/直连兜底通道，
+     * 缓存 key 固定为 `netease:<id>`：同一首歌的签名 URL 轮换后仍能命中已下载字节。
+     */
+    private fun openNetease(dataSpec: DataSpec, songId: String, openedAt: Long): Long {
+        val resolved = try {
+            NeteaseRepository.resolvePlayUrlBlocking(songId)
+        } catch (e: IOException) {
+            YosDiagnostics.log(
+                "OPEN_FAIL", "source" to "netease", "id" to songId,
+                "cost" to (SystemClock.elapsedRealtime() - openedAt), "why" to e.toString()
+            )
+            throw e
+        } catch (e: Exception) {
+            throw IOException("网易云 URL 解析失败 id=$songId: ${e.message}", e)
+        }
+        val spec = dataSpec.buildUpon()
+            .setUri(resolved.url)
+            .setKey("netease:$songId")
+            .build()
+        val online = isHttpOrHttps(spec)
+        val preferDirect = online && OnlineProxyHealth.isBypassed()
+        selectChannel(online, preferDirect, cacheOnly = false)
+        try {
+            return openedStep(spec, songId, openedAt)
+        } catch (e: IOException) {
+            logOpenFail(spec, songId, openedAt, e)
+            val canFallback = online && !preferDirect && OnlineProxyHealth.usesSystemProxy(spec.uri)
+            if (!canFallback) throw e
+            OnlineProxyHealth.markProxyFailed()
+            runCatching { active.close() }
+            selectChannel(online, preferDirect = true, cacheOnly = false)
+            try {
+                return openedStep(spec, songId, openedAt)
+            } catch (e2: IOException) {
+                logOpenFail(spec, songId, openedAt, e2)
+                throw e2
+            }
+        }
     }
 
     /** 联网解析 + 真实 open（含代理失败回退直连、过期缓存 URL 自动淘汰重解析）。 */

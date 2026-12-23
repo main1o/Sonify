@@ -1105,6 +1105,11 @@ object KugouRepository {
         val current = uri?.toString()
         if (!current.isNullOrBlank() && current != "null") return this
         val id = mediaId ?: return this
+        if (id.startsWith("netease-online-")) {
+            val songId = id.removePrefix("netease-online-").trim()
+            if (songId.isEmpty()) return this
+            return copy(uri = NeteaseRepository.placeholderUri(songId))
+        }
         if (!id.startsWith("kugou-online-")) return this
         val hash = id.removePrefix("kugou-online-").lowercase()
         if (hash.isEmpty()) return this

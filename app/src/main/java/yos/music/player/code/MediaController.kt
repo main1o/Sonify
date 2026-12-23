@@ -143,6 +143,7 @@ import yos.music.player.data.repositories.NetworkObserver
 import yos.music.player.data.repositories.PlaybackRequestPurpose
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouRepository
+import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.KugouRepository.withPlayableUri
 import yos.music.player.data.repositories.ListeningGradeTracker
 import yos.music.player.data.repositories.ListenReportService
@@ -1623,7 +1624,9 @@ object MediaController {
                     mediaControl?.prepare()
                 } else if (OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = isOnlineTarget)) {
                     mediaControl?.prepare()
-                } else if (isOnlineTarget) {
+                } else if (isOnlineTarget &&
+                    targetItem.uri?.scheme == KugouRepository.PLACEHOLDER_SCHEME
+                ) {
                     targetItem.uri?.lastPathSegment?.let { prefetchIdleOnlineQuality(it) }
                 }
             }
@@ -1808,7 +1811,7 @@ object MediaController {
             if (lyricCoordinator.isInFlight(mediaId)) return
             lastPrefetchedLyricId = mediaId
 
-            val hash = mediaId.removePrefix("kugou-online-")
+            val hash = lyricCacheKey(mediaId)
             CoroutineScope(Dispatchers.IO).launch {
                 // 让出起播窗口：切歌瞬间要出封面、起音源、跑上报
                 delay(LYRIC_PRELOAD_DELAY_MS)
@@ -1858,7 +1861,14 @@ object MediaController {
     private const val LYRIC_PRELOAD_DELAY_MS = 1200L
 
     private fun isOnlineMedia(mediaId: String?): Boolean =
-        mediaId?.startsWith("kugou-online-") == true
+        mediaId?.let { it.startsWith("kugou-online-") || it.startsWith("netease-online-") } == true
+
+    /** 在线歌词磁盘缓存键：酷狗仍用 hash，网易云用带前缀的 mediaId，避免两源撞键。 */
+    private fun lyricCacheKey(mediaId: String): String = when {
+        mediaId.startsWith("netease-online-") -> mediaId
+        mediaId.startsWith("kugou-online-") -> mediaId.removePrefix("kugou-online-")
+        else -> mediaId
+    }
 
     /**
      * 歌词帧与切歌元数据提交的最小间隔：OPlus 锁屏的防抖会丢弃同曲紧邻的第二次提交，
@@ -2276,7 +2286,7 @@ object MediaController {
 
             is LyricLoadCoordinator.Selection.Load -> {
                 clearLyricFor(mediaId)
-                val hash = mediaId.removePrefix("kugou-online-")
+                val hash = lyricCacheKey(mediaId)
                 // 解析/缓存链任何未捕获异常都降级为「无歌词」，不杀进程
                 val handler = CoroutineExceptionHandler { _, error ->
                     YosDiagnostics.log(
@@ -2332,14 +2342,27 @@ object MediaController {
      * 的负缓存；不落盘则下次播放未命中磁盘自然重取。上屏不受影响（翻译可能仍来自 LRC 响应）。
      */
     private suspend fun fetchAndCacheLyrics(hash: String): LyricDiskCache.CachedLyrics {
-        val lyrics = KugouRepository.getLyrics(hash).getOrThrow()
-        val dto = LyricDiskCache.CachedLyrics(
-            lrc = lyrics.lrc,
-            krc = lyrics.krc,
-            translation = lyrics.translation,
-            romanization = lyrics.romanization
-        )
-        if (lyrics.krcFetchFailed) {
+        val dto: LyricDiskCache.CachedLyrics
+        var krcFetchFailed = false
+        if (hash.startsWith("netease-online-")) {
+            val lyrics = NeteaseRepository.fetchLyrics(hash.removePrefix("netease-online-")).getOrThrow()
+            dto = LyricDiskCache.CachedLyrics(
+                lrc = lyrics.lrc,
+                krc = null,
+                translation = lyrics.translation,
+                romanization = null
+            )
+        } else {
+            val lyrics = KugouRepository.getLyrics(hash).getOrThrow()
+            dto = LyricDiskCache.CachedLyrics(
+                lrc = lyrics.lrc,
+                krc = lyrics.krc,
+                translation = lyrics.translation,
+                romanization = lyrics.romanization
+            )
+            krcFetchFailed = lyrics.krcFetchFailed
+        }
+        if (krcFetchFailed) {
             YosDiagnostics.log("LYRIC_KRC_FETCH_FAILED", "id" to hash)
         } else {
             appContext?.let {

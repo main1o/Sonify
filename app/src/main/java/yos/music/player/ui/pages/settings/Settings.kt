@@ -66,6 +66,7 @@ import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.KugouAccountState
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouVipState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouVipRepository
@@ -108,6 +109,23 @@ fun Settings(navController: NavController) =
                     SettingsAccountCard(
                         onClick = { navController.toUI(UI.Settings.KugouLogin) }
                     )
+                }
+
+                item("settings_netease") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupSpacer()
+                        RoundColumn {
+                            DefaultItem(
+                                title = "网易云音乐",
+                                desc = if (NeteaseAccountState.isLoggedIn) {
+                                    "已登录 · ${NeteaseAccountState.nickname ?: "网易云用户"}"
+                                } else {
+                                    "扫码登录、搜索并播放网易云音乐"
+                                },
+                                onClick = { navController.toUI(UI.Settings.NeteaseHome) }
+                            )
+                        }
+                    }
                 }
 
                 item("settings_library") {
