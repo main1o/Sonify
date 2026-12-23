@@ -220,7 +220,7 @@ fun OnlineAlbumDetail(
     fun toggleCollect() {
         if (collectBusy) return
         if (!account.isLoggedIn) {
-            navController.navigate(UI.Settings.KugouLogin)
+            navController.navigate(UI.Settings.NeteaseLogin)
             return
         }
         // 收藏列表还没落地时直接忽略：此时 collected 是错的（恒 false），

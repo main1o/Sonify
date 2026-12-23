@@ -297,7 +297,7 @@ fun OnlinePlaylistDetail(
     fun toggleCollect() {
         if (collectionBusy) return
         if (!KugouAccountState.isLoggedIn) {
-            navController.navigate(UI.Settings.KugouLogin)
+            navController.navigate(UI.Settings.NeteaseLogin)
             return
         }
         if (isOwnPublicPlaylist) return

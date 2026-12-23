@@ -55,11 +55,35 @@ private enum class NeteaseQrUiState { LOADING, WAITING, SCANNED, EXPIRED, FAILED
  */
 @Composable
 fun NeteaseLogin(navController: NavController) {
+    NeteaseLoginContent(
+        onBack = { navController.popBackStackSafely() },
+        onOpenHome = { navController.toUI(UI.Settings.NeteaseHome) }
+    )
+}
+
+/**
+ * 可复用的网易云登录/账号页。
+ *
+ * [onBack] 为空时不显示返回箭头（启动登录页使用）；[onDone] 只在
+ * “未登录 → 已登录”的跃迁时触发，避免已登录用户从关于页打开账号页时被立刻关闭。
+ */
+@Composable
+fun NeteaseLoginContent(
+    onBack: (() -> Unit)?,
+    onOpenHome: (() -> Unit)? = null,
+    onDone: (() -> Unit)? = null
+) {
     val scope = rememberCoroutineScope()
+    var hadLogin by remember { mutableStateOf(NeteaseAccountState.isLoggedIn) }
+    LaunchedEffect(NeteaseAccountState.isLoggedIn) {
+        val now = NeteaseAccountState.isLoggedIn
+        if (now && !hadLogin) onDone?.invoke()
+        hadLogin = now
+    }
     SettingBackground {
         Title(
             title = "网易云音乐",
-            onBack = { navController.popBackStackSafely() },
+            onBack = onBack,
             titleHorizontalPadding = 34.5.dp
         ) {
             item("netease_login") {
@@ -70,17 +94,21 @@ fun NeteaseLogin(navController: NavController) {
                             DefaultItem(
                                 title = NeteaseAccountState.nickname ?: "网易云用户",
                                 desc = NeteaseAccountState.userId?.let { "UID $it" } ?: "已登录",
-                                onClick = { navController.toUI(UI.Settings.NeteaseHome) }
+                                onClick = onOpenHome
                             )
+                        }
+                        if (onOpenHome != null) {
+                            GroupSpacer()
+                            RoundColumn {
+                                LabelItem(
+                                    title = "进入网易云音乐",
+                                    desc = "搜索歌曲并使用现有播放器播放",
+                                    onClick = onOpenHome
+                                )
+                            }
                         }
                         GroupSpacer()
                         RoundColumn {
-                            LabelItem(
-                                title = "进入网易云音乐",
-                                desc = "搜索歌曲并使用现有播放器播放",
-                                onClick = { navController.toUI(UI.Settings.NeteaseHome) }
-                            )
-                            Divider()
                             LabelItem(
                                 title = "退出登录",
                                 onClick = {

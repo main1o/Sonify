@@ -4,20 +4,17 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import yos.music.player.NeteaseLoginActivity
 import yos.music.player.R
 
 /**
- * 引导页入口。
- *
- * 引导已拆成独立页面 [OnboardingActivity]：
- * - 首次启动（`forceLogin = false`）：已登录则跳过登录与验证码两屏；
- * - 设置 › 关于 › 重新查看引导（`forceLogin = true`）：强制走完整流程。
+ * 旧的引导入口保留给“关于”页使用，但实际进入网易云账号页。
+ * 启动路径由 MainActivity 直接跳转 NeteaseLoginActivity，不再展示酷狗引导。
  */
 object OnboardingLauncher {
 
     fun open(context: Context, forceLogin: Boolean = true, fadeEnter: Boolean = false) {
-        val intent = Intent(context, OnboardingActivity::class.java).apply {
-            putExtra(OnboardingActivity.EXTRA_FORCE_LOGIN, forceLogin)
+        val intent = Intent(context, NeteaseLoginActivity::class.java).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (fadeEnter && context is Activity) {

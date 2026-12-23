@@ -77,6 +77,7 @@ import yos.music.player.data.objects.KugouCollectedAlbum
 import yos.music.player.data.objects.KugouProfileState
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.KugouVipState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.LibraryObject
 import yos.music.player.data.objects.LocalDailyRecommendObject
 import yos.music.player.data.objects.MediaViewModelObject
@@ -284,6 +285,12 @@ fun NewLibrary(
     // 用户资料（头像/昵称）：来自 /user/detail，冷启动先读 MMKV 缓存（不闪字母）
     val profileAvatarUrl = KugouProfileState.avatarUrl
     val profileNickname = KugouProfileState.nickname
+
+    // 顶栏头像与账号入口展示网易云登录态；酷狗账号只保留旧数据链内部使用。
+    val neteaseLoggedIn = NeteaseAccountState.isLoggedIn
+    val neteaseUserId = NeteaseAccountState.userId
+    val neteaseNickname = NeteaseAccountState.nickname
+    val neteaseAvatarUrl = NeteaseAccountState.avatarUrl
 
     val refreshing = remember { mutableStateOf(false) }
     val contextEntry = remember { mutableStateOf<CollectionEntry?>(null) }
@@ -920,17 +927,22 @@ fun NewLibrary(
             leftBarIcon = {
                 yos.music.player.ui.widgets.basic.SonifyHeaderAction(
                     actionKey = "profile",
-                    visualKey = listOf(profileAvatarUrl, accountUserid, isLoggedIn, isVip),
+                    visualKey = listOf(
+                        neteaseAvatarUrl,
+                        neteaseUserId,
+                        neteaseLoggedIn,
+                        false
+                    ),
                     groupKey = "profile",
                     glassHosted = false,
                 ) {
                 KugouProfileAvatarButton(
-                    isLoggedIn = isLoggedIn,
-                    nickname = profileNickname ?: vipDetail?.nickname,
-                    userid = accountUserid,
-                    isVip = isVip,
-                    onClick = { navController.toUI(UI.Settings.KugouLogin) },
-                    avatarUrl = profileAvatarUrl
+                    isLoggedIn = neteaseLoggedIn,
+                    nickname = neteaseNickname,
+                    userid = neteaseUserId,
+                    isVip = false,
+                    onClick = { navController.toUI(UI.Settings.NeteaseLogin) },
+                    avatarUrl = neteaseAvatarUrl
                 )
                 }
             },
@@ -1501,25 +1513,7 @@ fun NewLibrary(
                                     Spacer(Modifier.height(12.dp))
                                 }
 
-                                if (!isLoggedIn) {
-                                    item("collection_login_tip", contentType = "login_tip") {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 20.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = stringResource(id = R.string.library_collection_login_hint),
-                                                fontSize = 14.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                            )
-                                            Spacer(Modifier.height(12.dp))
-                                            Button(onClick = { navController.navigate(UI.Settings.KugouLogin) }) {
-                                                Text(text = stringResource(id = R.string.library_profile_login))
-                                            }
-                                        }
-                                    }
-                                } else if (onlineCollectionEntries.isEmpty()) {
+                                if (onlineCollectionEntries.isEmpty()) {
                                     item("collection_empty", contentType = "empty_text") {
                                         Text(
                                             text = stringResource(id = R.string.library_collection_empty),

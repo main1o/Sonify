@@ -112,6 +112,8 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         // 与 Rust Server 启动是两件独立的事——server 仍由 KugouApiService.ensureServer()
         // 在真正调用酷狗 API 时按需启动。此处保证任何页面组合前 isLoggedIn() 即可用。
         yos.music.player.native.KugouApiService.ensureAuthRestored()
+        // 产品已移除酷狗登录入口：清掉旧版本可能残留的酷狗凭据，在线播放只保留匿名链路。
+        yos.music.player.native.KugouApiService.clearLogin()
         // 网易云登录态使用独立 MMKV；在任何页面组合前恢复，避免首帧读到未初始化的账号状态。
         yos.music.player.data.repositories.NeteaseRepository.restoreSession()
         // 原生 server 的 dataDir 必须是本应用真实的 filesDir：Rust 侧用它持久化

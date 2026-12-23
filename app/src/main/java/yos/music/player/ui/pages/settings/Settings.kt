@@ -63,12 +63,9 @@ import yos.music.player.data.libraries.LibraryDisplayMode
 import yos.music.player.data.libraries.LibrarySourceChoice
 import yos.music.player.data.libraries.MusicLibrary
 import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.data.objects.KugouAccountState
-import yos.music.player.data.objects.KugouProfileState
-import yos.music.player.data.objects.KugouVipState
 import yos.music.player.data.objects.NeteaseAccountState
-import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.data.repositories.KugouQuality
+import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.KugouVipRepository
 import yos.music.player.ui.UI
 import yos.music.player.ui.theme.withNight
@@ -86,14 +83,9 @@ fun Settings(navController: NavController) =
     SettingBackground {
         val context = LocalContext.current
         val showResetConfirm = remember { mutableStateOf(false) }
-        val isLoggedIn = KugouAccountState.isLoggedIn
-        val accountUserid = KugouAccountState.userid
-        LaunchedEffect(isLoggedIn, accountUserid) {
-            if (isLoggedIn) {
-                KugouProfileRepository.ensureLoaded()
-                if (KugouVipState.vipDetail == null) {
-                    KugouVipRepository.refreshVipDetail()
-                }
+        LaunchedEffect(NeteaseAccountState.isLoggedIn) {
+            if (NeteaseAccountState.isLoggedIn) {
+                NeteaseRepository.refreshAccount()
             }
         }
         Title(title = stringResource(id = R.string.page_settings_title),
@@ -105,23 +97,22 @@ fun Settings(navController: NavController) =
                 // 按分组拆成独立 LazyColumn item，让屏外卡片/开关可被裁剪回收，
                 // 避免整页在顶栏/底栏玻璃采样条带中被重复回放。
                 item("settings_account") {
-                    // 酷狗账号横幅卡（Apple 设置页顶部账号卡风格：左头像、右名称与签到/会员状态）。
-                    SettingsAccountCard(
-                        onClick = { navController.toUI(UI.Settings.KugouLogin) }
-                    )
-                }
-
-                item("settings_netease") {
                     Column(Modifier.fillMaxWidth()) {
                         GroupSpacer()
                         RoundColumn {
                             DefaultItem(
-                                title = "网易云音乐",
+                                title = "网易云账号",
                                 desc = if (NeteaseAccountState.isLoggedIn) {
                                     "已登录 · ${NeteaseAccountState.nickname ?: "网易云用户"}"
                                 } else {
-                                    "扫码登录、搜索并播放网易云音乐"
+                                    "扫码登录网易云音乐"
                                 },
+                                onClick = { navController.toUI(UI.Settings.NeteaseLogin) }
+                            )
+                            Divider()
+                            DefaultItem(
+                                title = "网易云音乐",
+                                desc = "搜索歌曲并使用现有播放器播放",
                                 onClick = { navController.toUI(UI.Settings.NeteaseHome) }
                             )
                         }
@@ -408,175 +399,6 @@ fun Settings(navController: NavController) =
         }
     }
 
-
-/**
- * 设置页顶部酷狗账号横幅卡（Apple 设置页顶部账号卡布局：左圆形头像，右名称 + 签到/会员状态）。
- */
-@Composable
-private fun SettingsAccountCard(onClick: () -> Unit) {
-    val context = LocalContext.current
-    val isLoggedIn = KugouAccountState.isLoggedIn
-    val userid = KugouAccountState.userid
-    val avatarUrl = KugouProfileState.avatarUrl
-    val vipDetail = KugouVipState.vipDetail
-    val nickname = KugouProfileState.nickname?.takeIf { it.isNotBlank() }
-        ?: vipDetail?.nickname?.takeIf { it.isNotBlank() }
-
-    val titleText = if (isLoggedIn) {
-        nickname ?: userid ?: stringResource(id = R.string.settings_online_kugou_account)
-    } else {
-        stringResource(id = R.string.settings_online_kugou_account)
-    }
-
-    val subtitleText: String
-    val subtitleColor: Color
-    if (!isLoggedIn) {
-        subtitleText = stringResource(id = R.string.kugou_account_banner_not_logged_in)
-        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
-    } else if (KugouAccountState.credentialsRejected) {
-        subtitleText = stringResource(id = R.string.kugou_login_credentials_rejected) +
-            " · " + stringResource(id = R.string.kugou_login_credentials_rejected_desc)
-        subtitleColor = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-    } else {
-        val signInText = stringResource(
-            id = if (KugouVipState.isTodaySigned()) R.string.kugou_vip_signed_today
-            else R.string.kugou_vip_not_signed_today
-        )
-        val vipText = when {
-            vipDetail != null && !vipDetail.conceptExpireTime.isNullOrBlank() ->
-                stringResource(id = R.string.kugou_vip_concept_member)
-            vipDetail != null && !vipDetail.listenExpireTime.isNullOrBlank() ->
-                stringResource(id = R.string.kugou_vip_listen_member)
-            vipDetail?.isVip == true || (vipDetail == null && KugouAccountState.hasVipToken) ->
-                stringResource(id = R.string.kugou_vip_member_active)
-            else ->
-                stringResource(id = R.string.kugou_vip_member_not_active)
-        }
-        subtitleText = "$signInText · $vipText"
-        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    RoundColumn {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(start = 16.dp, end = 18.5.dp, top = 14.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SettingsAccountAvatar(
-                isLoggedIn = isLoggedIn,
-                nickname = nickname,
-                userid = userid,
-                avatarUrl = avatarUrl,
-                context = context
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = titleText,
-                    fontSize = 19.sp,
-                    lineHeight = 23.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.94f)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitleText,
-                    fontSize = 13.2.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = subtitleColor
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Icon(
-                painter = painterResource(id = R.drawable.ic_action_next),
-                contentDescription = titleText,
-                modifier = Modifier.height(11.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsAccountAvatar(
-    isLoggedIn: Boolean,
-    nickname: String?,
-    userid: String?,
-    avatarUrl: String?,
-    context: Context
-) {
-    val initial = remember(nickname, userid) {
-        val raw = nickname?.trim()?.takeIf { it.isNotEmpty() }
-            ?: userid?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "K"
-        raw.first().uppercaseChar().toString()
-    }
-    var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
-    val showAvatar = isLoggedIn && !avatarUrl.isNullOrBlank() && !avatarFailed
-    val loggedOutBg = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
-
-    Box(
-        modifier = Modifier
-            .size(58.dp)
-            .clip(CircleShape)
-            .then(
-                if (isLoggedIn) {
-                    Modifier.background(Brush.linearGradient(listOf(Color(0xFF2B2D42), Color(0xFF5C677D))))
-                } else {
-                    Modifier.background(loggedOutBg)
-                }
-            )
-            .border(
-                width = 0.5.dp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
-                shape = CircleShape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isLoggedIn) {
-            Text(
-                text = initial,
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (showAvatar) {
-                AsyncImage(
-                    model = remember(avatarUrl) {
-                        ImageRequest.Builder(context)
-                            .data(avatarUrl)
-                            .crossfade(true)
-                            .allowHardware(false)
-                            .precision(Precision.EXACT)
-                            .size(400)
-                            .transformations(AvatarSharpeningTransformation)
-                            .build()
-                    },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.High,
-                    onError = { avatarFailed = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-            }
-        } else {
-            Icon(
-                imageVector = Icons.Outlined.Person,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-    }
-}
 
 /**
  * 诊断日志落盘开关。关掉只是不再写新行，已落盘的历史仍可导出

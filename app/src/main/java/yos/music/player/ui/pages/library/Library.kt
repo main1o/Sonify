@@ -20,11 +20,8 @@ import io.github.alexzhirkevich.cupertino.icons.CupertinoIcons
 import io.github.alexzhirkevich.cupertino.icons.outlined.PersonCropCircle
 import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
-import yos.music.player.data.objects.KugouAccountState
-import yos.music.player.data.objects.KugouProfileState
-import yos.music.player.data.objects.KugouVipState
-import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.data.libraries.BottomBarLayoutStore
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.libraries.BottomBarTabId
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.settings.GroupSpacer
@@ -82,13 +79,9 @@ private fun ClassicLibrary(
     onOpenOnlinePlaylist: (PlaylistSelection) -> Unit
 ) {
     val displayMode = SettingsLibrary.libraryDisplayMode
-    // 顶栏右上角头像：与新版资料库保持一致（头像 + 更多）。
-    val isLoggedIn = KugouAccountState.isLoggedIn
-    val vipDetail = KugouVipState.vipDetail
-    val isVip = KugouAccountState.hasVipToken || (vipDetail?.isVip == true)
-    LaunchedEffect(isLoggedIn, KugouAccountState.userid) {
-        if (isLoggedIn) KugouProfileRepository.ensureLoaded()
-    }
+    // 顶栏头像展示网易云账号；酷狗登录入口已移除。
+    val isLoggedIn = NeteaseAccountState.isLoggedIn
+    val isVip = false
 
     Column(
         Modifier
@@ -101,17 +94,22 @@ private fun ClassicLibrary(
             leftBarIcon = {
                 yos.music.player.ui.widgets.basic.SonifyHeaderAction(
                     actionKey = "profile",
-                    visualKey = listOf(KugouProfileState.avatarUrl, KugouAccountState.userid, isLoggedIn, isVip),
+                    visualKey = listOf(
+                        NeteaseAccountState.avatarUrl,
+                        NeteaseAccountState.userId,
+                        isLoggedIn,
+                        isVip
+                    ),
                     groupKey = "profile",
                     glassHosted = false,
                 ) {
                 KugouProfileAvatarButton(
                     isLoggedIn = isLoggedIn,
-                    nickname = KugouProfileState.nickname ?: vipDetail?.nickname,
-                    userid = KugouAccountState.userid,
+                    nickname = NeteaseAccountState.nickname,
+                    userid = NeteaseAccountState.userId,
                     isVip = isVip,
-                    onClick = { navController.toUI(UI.Settings.KugouLogin) },
-                    avatarUrl = KugouProfileState.avatarUrl
+                    onClick = { navController.toUI(UI.Settings.NeteaseLogin) },
+                    avatarUrl = NeteaseAccountState.avatarUrl
                 )
                 }
             },

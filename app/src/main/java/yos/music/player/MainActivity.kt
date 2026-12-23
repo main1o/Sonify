@@ -258,7 +258,6 @@ import yos.music.player.ui.pages.library.artists.LocalArtists
 import yos.music.player.ui.pages.library.playlists.PlayLists
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylists
 import yos.music.player.ui.pages.settings.Settings
-import yos.music.player.ui.pages.settings.account.KugouLogin
 import yos.music.player.ui.pages.settings.audio.exoPlayer.ExoPlayerSettings
 import yos.music.player.ui.pages.settings.audio.exoPlayer.MediaCodec
 import yos.music.player.ui.pages.settings.extend.statusBarLyric.LyricGetter
@@ -472,22 +471,21 @@ class MainActivity : BaseActivity() {
             }
         }
         super.onCreate(savedInstanceState)
+        // 启动即进入网易云登录；已登录才继续构建主界面。
+        if (!yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
+            startActivity(
+                Intent(this, NeteaseLoginActivity::class.java)
+                    .putExtra(NeteaseLoginActivity.EXTRA_FROM_STARTUP, true)
+            )
+            finish()
+            return
+        }
         if (savedInstanceState == null) {
             handleIncomingAudioIntent(intent)
         }
-        val needOnboarding = savedInstanceState == null &&
-            !yos.music.player.ui.onboarding.OnboardingPrefs.startedThisProcess &&
-            !yos.music.player.ui.onboarding.OnboardingPrefs.completed
+        // 旧酷狗引导不再作为启动路径；完成登录后直接进入主界面。
+        val needOnboarding = false
         playLaunchCurtain = savedInstanceState == null && !needOnboarding
-        if (needOnboarding) {
-            waitingOnboardingReveal = true
-            yos.music.player.ui.onboarding.OnboardingPrefs.markStarted()
-            yos.music.player.ui.onboarding.OnboardingLauncher.open(
-                this,
-                forceLogin = false,
-                fadeEnter = true
-            )
-        }
         val hasExternalAudioIntent =
             yos.music.player.code.ExternalAudioIntentHandler.extractAudioViewRequest(intent) != null
         if (yos.music.player.code.evaluateLaunchGate(
@@ -1597,7 +1595,7 @@ class MainActivity : BaseActivity() {
                         // 评论「去登录」同样在当前房子里导航，再收回播放页。
                         val openLoginFromPlayer: () -> Unit = {
                             NavGuard.run {
-                                activeHouseController.navigate(UI.Settings.KugouLogin)
+                                activeHouseController.navigate(UI.Settings.NeteaseLogin)
                             }
                             animatePlayerTo(0f)
                         }

@@ -8,8 +8,6 @@ import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.UI
 import yos.music.player.ui.pages.demo.ProgressiveBlurDemoPage
 import yos.music.player.ui.pages.settings.Settings
-import yos.music.player.ui.pages.settings.account.KugouLogin
-import yos.music.player.ui.pages.settings.account.KugouVipSignIn
 import yos.music.player.ui.pages.settings.account.NeteaseLogin
 import yos.music.player.ui.pages.netease.NeteaseHome
 import yos.music.player.ui.pages.settings.audio.PlaybackAudioSetting
@@ -94,8 +92,6 @@ fun NavGraphBuilder.settingsGraph(
     composable(UI.Settings.GlassEffectSetting) { GlassEffectSetting(navController) }
     composable(UI.Settings.AppIconSetting) { AppIconSetting(navController) }
     composable(UI.Settings.NotificationSetting) { NotificationSetting(navController) }
-    composable(UI.Settings.KugouLogin) { KugouLogin(navController) }
-    composable(UI.Settings.KugouVipSignIn) { KugouVipSignIn(navController) }
     composable(UI.Settings.NeteaseLogin) { NeteaseLogin(navController) }
     composable(UI.Settings.NeteaseHome) { NeteaseHome(navController) }
     composable(UI.Settings.DataStorage) { DataStorage(navController) }

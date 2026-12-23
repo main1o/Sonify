@@ -7,16 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import yos.music.player.R
+import yos.music.player.ui.pages.settings.account.NeteaseLoginContent
 import yos.music.player.ui.theme.YosMusicTheme
 import yos.music.player.ui.widgets.basic.ProvideRawWindowInsets
 import yos.music.player.ui.widgets.basic.SonifyDialogHost
 
 /**
- * 首次启动 / 重看引导的独立页面（Activity）。
- *
- * 相比挂在 MainActivity 里的悬浮 Box 遮罩：
- * - 拥有独立窗口与 `adjustNothing`，不与主壳的底栏 / 迷你条 / 播放页共用层级；
- * - 从「设置 › 关于 › 重新查看引导」进入时走标准 Activity 栈，返回即回到设置页。
+ * 旧引导 Activity 保留给历史任务恢复路径使用，但内容已替换为网易云登录。
+ * 正常启动由 MainActivity → NeteaseLoginActivity 接管。
  */
 class OnboardingActivity : ComponentActivity() {
 
@@ -30,20 +28,13 @@ class OnboardingActivity : ComponentActivity() {
                 R.anim.onboarding_fade_out
             )
         }
-        val forceLogin = intent.getBooleanExtra(EXTRA_FORCE_LOGIN, false)
         setContent {
             YosMusicTheme {
                 ProvideRawWindowInsets {
                     SonifyDialogHost {
-                        OnboardingOverlay(
-                            forceLogin = forceLogin,
-                            onFinish = {
-                                OnboardingPrefs.completed = true
-                                if (!forceLogin) {
-                                    OnboardingPrefs.pendingHomeReveal = true
-                                }
-                                finishWithFade()
-                            }
+                        NeteaseLoginContent(
+                            onBack = { finishWithFade() },
+                            onDone = { finishWithFade() }
                         )
                     }
                 }

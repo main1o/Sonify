@@ -120,13 +120,13 @@ fun OnlineArtists(navController: NavController) {
                             .padding(horizontal = 20.dp),
                     ) {
                         Text(
-                            text = stringResource(id = R.string.online_artists_login_tip),
+                            text = "请到网易云音乐搜索艺人",
                             fontSize = 18.sp,
                             modifier = Modifier.alpha(0.6f)
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { navController.navigate(UI.Settings.KugouLogin) }) {
-                            Text(text = stringResource(id = R.string.kugou_phone_login))
+                        Button(onClick = { navController.navigate(UI.Settings.NeteaseHome) }) {
+                            Text(text = "打开网易云音乐")
                         }
                     }
                 }

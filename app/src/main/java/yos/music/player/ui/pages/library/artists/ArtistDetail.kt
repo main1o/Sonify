@@ -642,7 +642,7 @@ fun ArtistDetail(
     fun toggleFollow() {
         if (followBusy.value || headerLoading.value || !headerLoaded.value) return
         if (!account.isLoggedIn) {
-            navController.navigate(UI.Settings.KugouLogin)
+            navController.navigate(UI.Settings.NeteaseLogin)
             return
         }
         val id = resolvedId.value.takeIf { it.isNotBlank() } ?: return

@@ -103,7 +103,7 @@
     <string name="page_discovery_title">New</string>
     <string name="page_search_title">Search</string>
     <string name="page_favorites_title">Favorites</string>
-    <string name="favorites_not_found">Liked Songs not found. Please sign in to your Kugou account.</string>
+    <string name="favorites_not_found">Kugou account favorites are disabled. Use NetEase Cloud Music.</string>
     <string name="discovery_coming_soon">New releases, charts and curated playlists are coming soon…</string>
     <string name="discovery_rank_title">Top Charts</string>
     <string name="discovery_rank_empty">No chart data available</string>
@@ -740,7 +740,7 @@
     <string name="add_to_playlist_load_failed">Failed to load playlists</string>
     <string name="add_to_playlist_loading">Loading…</string>
     <string name="add_to_playlist_empty">No playlists available</string>
-    <string name="add_to_playlist_login_required">Sign in to your Kugou account first</string>
+    <string name="add_to_playlist_login_required">Kugou account features are disabled</string>
     <string name="add_to_playlist_song_count">%1$d songs</string>
     <string name="add_to_playlist_back">Back</string>
     <!-- 歌曲行菜单的其它动作 -->
@@ -761,7 +761,7 @@
     <string name="song_menu_not_interested_failed">Failed to mark. Please try again.</string>
     <string name="song_menu_cancel_not_interested">Remove \"Not Interested\"</string>
     <string name="song_menu_not_interested_removed">Removed from Not Interested</string>
-    <string name="song_menu_login_required">Sign in to your Kugou account first</string>
+    <string name="song_menu_login_required">Kugou account features are disabled</string>
     <string name="common_search">Search</string>
     <string name="search_no_result">No results</string>
     <string name="settings_others_about_developer_mode">Developer Mode</string>
@@ -997,8 +997,8 @@
     <string name="onboarding_scan_done_sub">Including %1$d lossless tracks</string>
     <string name="onboarding_scan_denied">Access denied — you can grant it later in Settings</string>
 
-    <string name="settings_others_about_onboarding">View Intro Again</string>
-    <string name="settings_others_about_onboarding_desc">Replay the welcome tour and preferences.</string>
+    <string name="settings_others_about_onboarding">NetEase Cloud Account</string>
+    <string name="settings_others_about_onboarding_desc">View login status or switch account.</string>
     <string name="settings_performance_ui_glass_material">Material</string>
     <string name="settings_performance_ui_glass_material_desc">Liquid glass refracts what is behind it; tinted blur only blurs and tints.</string>
     <string name="settings_performance_ui_glass_material_liquid">Liquid glass</string>

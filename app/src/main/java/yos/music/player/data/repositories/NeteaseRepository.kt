@@ -4,12 +4,23 @@ import android.net.Uri
 import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import yos.music.player.data.libraries.YosMediaItem
@@ -91,12 +102,24 @@ object NeteaseRepository {
     const val PLACEHOLDER_SCHEME = "netease"
 
     private const val API_BASE = "https://music.163.com"
+    private const val EAPI_BASE = "https://interface.music.163.com"
+    private const val EAPI_KEY = "e82ckenh8dichen8"
+    private const val EAPI_UA = "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
+    private const val WEAPI_PRESET_KEY = "0CoJUm6Qyw8W8jud"
+    private const val WEAPI_IV = "0102030405060708"
+    private const val WEAPI_BASE62 =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    private const val WEAPI_PUBLIC_KEY_B64 =
+        "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB"
+    private const val ANON_XOR_KEY = "3go8&\$8*3*3h0k(2)2"
     private const val MMKV_ID = "netease_auth"
     private const val KEY_COOKIE = "cookie"
     private const val KEY_UID = "user_id"
     private const val KEY_NICKNAME = "nickname"
     private const val KEY_AVATAR = "avatar_url"
     private const val KEY_QUALITY = "quality"
+    private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_ANON = "anonymous_token"
     private const val DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 14; Sonify) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -111,16 +134,28 @@ object NeteaseRepository {
 
     private val mmkv: MMKV by lazy { MMKV.mmkvWithID(MMKV_ID) }
     private val lock = Any()
+    private val anonymousLock = Any()
+
+    /** EAPI 登录需要稳定的客户端设备标识；同一安装内复用，避免每次换设备触发风控。 */
+    private val deviceId: String by lazy {
+        mmkv.decodeString(KEY_DEVICE_ID)?.takeIf { it.length >= 16 }
+            ?: generateDeviceId().also { mmkv.encode(KEY_DEVICE_ID, it) }
+    }
 
     @Volatile
     private var cookie: String = ""
     @Volatile
+    private var anonymousToken: String = ""
+    @Volatile
     private var restored = false
+
+    private data class EapiResponse(val body: JSONObject, val cookie: String)
 
     fun restoreSession() {
         synchronized(lock) {
             if (restored) return
             cookie = mmkv.decodeString(KEY_COOKIE).orEmpty()
+            anonymousToken = mmkv.decodeString(KEY_ANON).orEmpty()
             val loggedIn = cookie.split(';').any { it.trim().startsWith("MUSIC_U=", ignoreCase = false) }
             NeteaseAccountState.apply(
                 loggedIn = loggedIn,
@@ -134,6 +169,12 @@ object NeteaseRepository {
 
     private fun ensureRestored() {
         if (!restored) restoreSession()
+    }
+
+    private fun generateDeviceId(): String {
+        val bytes = ByteArray(26)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02X".format(it) }
     }
 
     fun currentQuality(): String = runCatching {
@@ -185,14 +226,11 @@ object NeteaseRepository {
     suspend fun createQrKey(): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             ensureRestored()
-            val body = getJson(
-                apiUrl(
-                    "/api/login/qrcode/unikey",
-                    "type" to "3",
-                    "timestamp" to System.currentTimeMillis().toString()
-                ),
-                withCookie = false
-            )
+            val body = eapiPost(
+                "/api/login/qrcode/unikey",
+                JSONObject().put("type", 3),
+                includeUserCookie = false
+            ).body
             val key = body.optString("unikey").trim()
             if (body.optInt("code") != 200 || key.isEmpty()) {
                 throw IOException(body.optString("message").ifBlank { "获取网易云二维码失败" })
@@ -207,15 +245,12 @@ object NeteaseRepository {
     suspend fun checkQr(key: String): NeteaseQrCheck = withContext(Dispatchers.IO) {
         try {
             ensureRestored()
-            val body = getJson(
-                apiUrl(
-                    "/api/login/qrcode/client/login",
-                    "key" to key,
-                    "type" to "3",
-                    "timestamp" to System.currentTimeMillis().toString()
-                ),
-                withCookie = false
+            val response = eapiPost(
+                "/api/login/qrcode/client/login",
+                JSONObject().put("key", key).put("type", 3),
+                includeUserCookie = false
             )
+            val body = response.body
             when (val code = body.optInt("code")) {
                 800, 0 -> NeteaseQrCheck(
                     NeteaseQrStatus.EXPIRED,
@@ -230,15 +265,15 @@ object NeteaseRepository {
                 )
 
                 803 -> {
-                    val raw = body.opt("cookie") as? String ?: ""
-                    val normalized = normalizeCookie(raw)
-                    if (!normalized.contains("MUSIC_U=")) {
+                    val bodyCookie = normalizeCookie(body.opt("cookie") as? String ?: "")
+                    val successCookie = mergeCookies(response.cookie, bodyCookie)
+                    if (!successCookie.contains("MUSIC_U=")) {
                         return@withContext NeteaseQrCheck(
                             NeteaseQrStatus.ERROR,
                             message = "登录响应缺少 MUSIC_U"
                         )
                     }
-                    applySession(normalized, fetchProfile())
+                    applySession(successCookie, fetchProfile())
                     NeteaseQrCheck(NeteaseQrStatus.SUCCESS)
                 }
 
@@ -294,7 +329,7 @@ object NeteaseRepository {
     suspend fun logout() {
         withContext(Dispatchers.IO) {
             ensureRestored()
-            runCatching { getJson(apiUrl("/api/logout"), withCookie = true) }
+            runCatching { eapiPost("/api/logout", JSONObject(), includeUserCookie = true) }
         }
         synchronized(lock) {
             cookie = ""
@@ -308,7 +343,9 @@ object NeteaseRepository {
 
     private fun fetchProfile(): NeteaseProfile? {
         return runCatching {
-            val body = getJson(apiUrl("/api/nuser/account/get"), withCookie = true)
+            val body = runCatching {
+                eapiPost("/api/nuser/account/get", JSONObject(), includeUserCookie = true).body
+            }.getOrNull() ?: getJson(apiUrl("/api/nuser/account/get"), withCookie = true)
             val profile = body.optJSONObject("profile") ?: return@runCatching null
             val userId = profile.optLong("userId", 0L).takeIf { it > 0L }?.toString()
                 ?: return@runCatching null
@@ -480,6 +517,224 @@ object NeteaseRepository {
             .map { it.trim() }
             .filter { it.contains('=') && !it.startsWith("=") }
             .joinToString("; ")
+
+    /** 同名 Cookie 以后出现的为准（Set-Cookie 刷新覆盖旧值）。 */
+    private fun mergeCookies(vararg raw: String): String {
+        val map = LinkedHashMap<String, String>()
+        raw.forEach { part ->
+            part.split(';').forEach { segment ->
+                val trimmed = segment.trim()
+                val index = trimmed.indexOf('=')
+                if (index > 0) {
+                    map[trimmed.substring(0, index).trim()] = trimmed.substring(index + 1).trim()
+                }
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun cookieValue(name: String): String = cookieValueOf(cookie, name)
+
+    private fun cookieValueOf(raw: String, name: String): String =
+        raw.split(';')
+            .asSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            .orEmpty()
+
+    private fun cookieHeader(header: JSONObject): String {
+        val parts = ArrayList<String>()
+        val keys = header.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            parts.add("${encodeCookie(key)}=${encodeCookie(header.opt(key)?.toString().orEmpty())}")
+        }
+        return parts.joinToString("; ")
+    }
+
+    private fun encodeCookie(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun eapiHeader(): JSONObject {
+        val header = JSONObject()
+        // 与 SPlayer 的 NcmAPI 默认值对齐：登录二维码按 PC 客户端签发。
+        header.put("osver", "Microsoft-Windows-10-Professional-build-19045-64bit")
+        header.put("deviceId", deviceId)
+        header.put("os", "pc")
+        header.put("appver", "3.1.17.204416")
+        header.put("versioncode", "140")
+        header.put("mobilename", "")
+        header.put("buildver", System.currentTimeMillis().toString().take(10))
+        header.put("resolution", "1920x1080")
+        header.put("__csrf", cookieValue("__csrf"))
+        header.put("channel", "netease")
+        val random = java.util.concurrent.ThreadLocalRandom.current().nextInt(1000)
+            .toString().padStart(4, '0')
+        header.put("requestId", "${System.currentTimeMillis()}_$random")
+        return header
+    }
+
+    private fun eapiEncrypt(uri: String, text: String): String {
+        val digest = MessageDigest.getInstance("MD5")
+            .digest("nobody${uri}use${text}md5forencrypt".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val payload = "$uri-36cd479b6b5-$text-36cd479b6b5-$digest"
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(EAPI_KEY.toByteArray(Charsets.UTF_8), "AES")
+        )
+        return cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .uppercase()
+    }
+
+    private fun ensureAnonymousToken() {
+        if (anonymousToken.isNotBlank() || cookieValue("MUSIC_U").isNotBlank()) return
+        synchronized(anonymousLock) {
+            if (anonymousToken.isNotBlank() || cookieValue("MUSIC_U").isNotBlank()) return
+            runCatching { registerAnonymousToken() }
+        }
+    }
+
+    /**
+     * 与 SPlayer generateConfig() 一致：先用 WEAPI 注册匿名设备，拿到 MUSIC_A。
+     * 登录二维码由这个匿名会话签发，缺它时扫码端可能直接判为无效登录方式。
+     */
+    private fun registerAnonymousToken() {
+        val encodedId = Base64.getEncoder().encodeToString(
+            run {
+                val digest = cloudMusicDllEncodeId(deviceId)
+                "$deviceId $digest".toByteArray(Charsets.UTF_8)
+            }
+        )
+        val data = JSONObject()
+            .put("username", encodedId)
+            .put("e_r", false)
+            .put("csrf_token", cookieValue("__csrf"))
+        val (params, encSecKey) = weapiEncrypt(data.toString())
+        val header = eapiHeader()
+        val request = Request.Builder()
+            .url("$API_BASE/weapi/register/anonimous")
+            .header("User-Agent", DEFAULT_UA)
+            .header("Referer", "https://music.163.com/")
+            .header("Cookie", cookieHeader(header))
+            .post(
+                FormBody.Builder()
+                    .add("params", params)
+                    .add("encSecKey", encSecKey)
+                    .build()
+            )
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("网易云匿名注册 HTTP ${response.code}")
+            val body = JSONObject(text)
+            if (body.optInt("code") != 200) {
+                throw IOException("网易云匿名注册失败: ${body.optString("message").ifBlank { body.optString("msg") }}")
+            }
+            val setCookie = response.headers("Set-Cookie")
+                .joinToString("; ") { it.substringBefore(';') }
+            val token = cookieValueOf(normalizeCookie(setCookie), "MUSIC_A")
+            if (token.isBlank()) throw IOException("网易云匿名注册未返回 MUSIC_A")
+            anonymousToken = token
+            mmkv.encode(KEY_ANON, token)
+        }
+    }
+
+    private fun cloudMusicDllEncodeId(input: String): String {
+        val key = ANON_XOR_KEY.toByteArray(Charsets.UTF_8)
+        val chars = StringBuilder(input.length)
+        for (i in input.indices) {
+            chars.append((input[i].code xor key[i % key.size].toInt()).toChar())
+        }
+        val digest = MessageDigest.getInstance("MD5")
+            .digest(chars.toString().toByteArray(Charsets.UTF_8))
+        return Base64.getEncoder().encodeToString(digest)
+    }
+
+    private fun weapiEncrypt(text: String): Pair<String, String> {
+        val random = SecureRandom()
+        val secretKey = buildString(16) {
+            repeat(16) { append(WEAPI_BASE62[random.nextInt(WEAPI_BASE62.length)]) }
+        }
+        val params = aesCbcBase64(
+            aesCbcBase64(text, WEAPI_PRESET_KEY),
+            secretKey
+        )
+        return params to rsaEncryptNoPadding(secretKey.reversed())
+    }
+
+    private fun aesCbcBase64(text: String, key: String): String {
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(key.toByteArray(Charsets.UTF_8), "AES"),
+            IvParameterSpec(WEAPI_IV.toByteArray(Charsets.UTF_8))
+        )
+        return Base64.getEncoder().encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)))
+    }
+
+    private fun rsaEncryptNoPadding(text: String): String {
+        val keyBytes = Base64.getDecoder().decode(WEAPI_PUBLIC_KEY_B64)
+        val publicKey = KeyFactory.getInstance("RSA")
+            .generatePublic(X509EncodedKeySpec(keyBytes)) as RSAPublicKey
+        val size = (publicKey.modulus.bitLength() + 7) / 8
+        val input = ByteArray(size)
+        val raw = text.toByteArray(Charsets.UTF_8)
+        System.arraycopy(raw, 0, input, size - raw.size, raw.size)
+        val cipher = Cipher.getInstance("RSA/ECB/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, publicKey)
+        return cipher.doFinal(input).joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * SPlayer 使用的 EAPI 登录请求。二维码 key / 状态查询必须走这条链路：
+     * 裸 GET 返回的 unikey 与客户端登录会话不一致，手机端会直接提示
+     * “登录失败，请切换其他登录方式”。
+     */
+    private fun eapiPost(
+        uri: String,
+        data: JSONObject,
+        includeUserCookie: Boolean
+    ): EapiResponse {
+        ensureRestored()
+        val header = eapiHeader()
+        val musicU = cookieValue("MUSIC_U")
+        if (includeUserCookie && musicU.isNotBlank()) header.put("MUSIC_U", musicU)
+        if (musicU.isBlank()) {
+            ensureAnonymousToken()
+            if (anonymousToken.isNotBlank()) header.put("MUSIC_A", anonymousToken)
+        }
+        val payload = JSONObject()
+            .put("e_r", false)
+            .put("header", header)
+        val keys = data.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            payload.put(key, data.opt(key))
+        }
+        val encrypted = eapiEncrypt(uri, payload.toString())
+        val path = uri.removePrefix("/api/")
+        val request = Request.Builder()
+            .url("$EAPI_BASE/eapi/$path")
+            .header("User-Agent", EAPI_UA)
+            .header("Referer", "https://music.163.com/")
+            .header("Cookie", cookieHeader(header))
+            .post(FormBody.Builder().add("params", encrypted).build())
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("网易云 EAPI HTTP ${response.code}: ${text.take(160)}")
+            }
+            val json = runCatching { JSONObject(text) }.getOrNull()
+                ?: throw IOException("网易云 EAPI 响应不是 JSON: ${text.take(160)}")
+            val setCookie = response.headers("Set-Cookie").joinToString("; ") { it.substringBefore(';') }
+            return EapiResponse(json, normalizeCookie(setCookie))
+        }
+    }
 
     private fun getJson(url: HttpUrl, withCookie: Boolean = true): JSONObject {
         ensureRestored()

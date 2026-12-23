@@ -406,7 +406,7 @@ fun OnlinePlaylists(
                     text = createPlaylistLabel,
                     onClick = {
                         if (accountUserid == null) {
-                            navController.navigate(UI.Settings.KugouLogin)
+                            navController.navigate(UI.Settings.NeteaseLogin)
                         } else {
                             createError.value = null
                             showCreateDialog.value = true

@@ -321,8 +321,6 @@ interface UI {
             const val GlassEffectSetting = "GlassEffectSetting"
             const val AppIconSetting = "AppIconSetting"
             const val NotificationSetting = "NotificationSetting"
-            const val KugouLogin = "KugouLogin"
-            const val KugouVipSignIn = "KugouVipSignIn"
             const val NeteaseLogin = "NeteaseLogin"
             const val NeteaseHome = "NeteaseHome"
             const val DataStorage = "DataStorage"
