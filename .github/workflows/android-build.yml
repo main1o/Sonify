@@ -28,6 +28,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 运行器上的新 cmdline-tools 已移除旧 tools 包，只安装 platform-tools；
+          # platform/build-tools/NDK/CMake 在下一步按项目版本精确安装。
+          packages: platform-tools
 
       - name: Install Android SDK components
         run: |
