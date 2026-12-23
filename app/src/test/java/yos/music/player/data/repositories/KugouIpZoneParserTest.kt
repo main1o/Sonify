@@ -68,7 +68,7 @@ class KugouIpZoneParserTest {
 
         assertEquals(21L, zones[1].id)
         assertEquals(0L, zones[1].ipId)
-        assertEquals("Hi-Res专区", zones[1].name)
+        assertEquals("Hi-Res", zones[1].name)
 
         assertEquals(599L, zones[2].id)
         assertEquals(87963L, zones[2].ipId)
