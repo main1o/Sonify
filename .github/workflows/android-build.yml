@@ -41,8 +41,30 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      - name: Restore signing keystore
+        env:
+          SONIFY_KEYSTORE_BASE64: ${{ secrets.SONIFY_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$SONIFY_KEYSTORE_BASE64" ]; then
+            mkdir -p signing
+            printf '%s' "$SONIFY_KEYSTORE_BASE64" | base64 --decode > signing/sonify-release.jks
+            chmod 600 signing/sonify-release.jks
+          else
+            echo "Signing secret not configured; using default debug signing."
+          fi
+
       - name: Run unit tests and build debug APK
+        env:
+          SONIFY_KEYSTORE_FILE: ${{ github.workspace }}/signing/sonify-release.jks
+          SONIFY_KEYSTORE_PASSWORD: ${{ secrets.SONIFY_KEYSTORE_PASSWORD }}
+          SONIFY_KEY_ALIAS: ${{ secrets.SONIFY_KEY_ALIAS }}
+          SONIFY_KEY_PASSWORD: ${{ secrets.SONIFY_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK signer
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

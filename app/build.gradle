@@ -4,6 +4,18 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+def localSigningProps = new Properties()
+def localSigningFile = rootProject.file("local.properties")
+if (localSigningFile.exists()) {
+    localSigningFile.withReader('UTF-8') { reader -> localSigningProps.load(reader) }
+}
+def signStoreFile = System.getenv("SONIFY_KEYSTORE_FILE") ?: localSigningProps.getProperty("signing.storeFile")
+def signStorePassword = System.getenv("SONIFY_KEYSTORE_PASSWORD") ?: localSigningProps.getProperty("signing.storePassword")
+def signKeyAlias = System.getenv("SONIFY_KEY_ALIAS") ?: localSigningProps.getProperty("signing.keyAlias")
+def signKeyPassword = System.getenv("SONIFY_KEY_PASSWORD") ?: localSigningProps.getProperty("signing.keyPassword")
+def hasPersistentSigning = signStoreFile && new File(signStoreFile).isFile() &&
+        signStorePassword && signKeyAlias && signKeyPassword
+
 android {
     namespace 'yos.music.player'
     compileSdk 37
@@ -46,12 +58,33 @@ android {
 
     }
 
+    signingConfigs {
+        if (hasPersistentSigning) {
+            release {
+                storeFile file(signStoreFile)
+                storePassword signStorePassword
+                keyAlias signKeyAlias
+                keyPassword signKeyPassword
+            }
+            debug {
+                storeFile file(signStoreFile)
+                storePassword signStorePassword
+                keyAlias signKeyAlias
+                keyPassword signKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             zipAlignEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasPersistentSigning) signingConfig signingConfigs.release
+        }
+        debug {
+            if (hasPersistentSigning) signingConfig signingConfigs.debug
         }
     }
 
