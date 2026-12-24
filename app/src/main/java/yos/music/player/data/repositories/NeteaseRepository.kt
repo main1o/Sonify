@@ -34,7 +34,8 @@ data class NeteaseSong(
     val album: String,
     val durationMs: Long,
     val artworkUrl: String? = null,
-    val fee: Int = 0
+    val fee: Int = 0,
+    val albumId: Long? = null
 )
 
 data class NeteaseProfile(
@@ -419,7 +420,7 @@ object NeteaseRepository {
             NeteaseProfile(
                 userId = userId,
                 nickname = profile.optString("nickname").takeIf { it.isNotBlank() } ?: "网易云用户",
-                avatarUrl = profile.optString("avatarUrl").takeIf { it.isNotBlank() },
+                avatarUrl = normalizeArtwork(profile.optString("avatarUrl")),
                 vipType = vipType
             )
         }.getOrNull()
@@ -455,7 +456,7 @@ object NeteaseRepository {
                 NeteasePlaylist(
                     id = id,
                     name = name,
-                    coverUrl = item.optString("coverImgUrl").trim().ifEmpty { null },
+                    coverUrl = normalizeArtwork(item.optString("coverImgUrl")),
                     trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
                     liked = item.optInt("specialType", 0) == 5 || name == "我喜欢的音乐",
                     creatorName = item.optJSONObject("creator")
@@ -580,7 +581,7 @@ object NeteaseRepository {
                     NeteasePlaylist(
                         id = id,
                         name = item.optString("name").trim().ifEmpty { "推荐歌单" },
-                        coverUrl = (item.opt("picUrl") as? String)?.trim()?.ifEmpty { null },
+                        coverUrl = normalizeArtwork(item.opt("picUrl") as? String),
                         trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
                         liked = false,
                         creatorName = item.optJSONObject("creator")
@@ -614,7 +615,7 @@ object NeteaseRepository {
                 NeteaseChart(
                     id = id,
                     name = item.optString("name").trim().ifEmpty { "榜单" },
-                    coverUrl = (item.opt("coverImgUrl") as? String)?.trim()?.ifEmpty { null },
+                    coverUrl = normalizeArtwork(item.opt("coverImgUrl") as? String),
                     trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
                     updateFrequency = item.optString("updateFrequency").takeIf { it.isNotBlank() },
                     topSongs = topSongs
@@ -638,8 +639,8 @@ object NeteaseRepository {
             (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val song = parseSong(item.optJSONObject("song")) ?: return@mapNotNull null
-                val picUrl = (item.opt("picUrl") as? String)?.trim().orEmpty()
-                if (picUrl.isEmpty()) song else song.copy(artworkUrl = song.artworkUrl ?: picUrl)
+                val picUrl = normalizeArtwork(item.opt("picUrl") as? String)
+                if (picUrl == null) song else song.copy(artworkUrl = song.artworkUrl ?: picUrl)
             }
         }
     }
@@ -696,9 +697,10 @@ object NeteaseRepository {
         }.joinToString("、").ifBlank { "未知歌手" }
         val albumObject = song.optJSONObject("album") ?: song.optJSONObject("al")
         val album = albumObject?.optString("name").orEmpty().trim().ifBlank { "未知专辑" }
-        val artwork = albumObject?.optString("picUrl").orEmpty().trim()
-            .ifEmpty { albumObject?.optString("blurPicUrl").orEmpty().trim() }
-            .ifEmpty { null }
+        val artwork = normalizeArtwork(
+            albumObject?.optString("picUrl").orEmpty().trim()
+                .ifEmpty { albumObject?.optString("blurPicUrl").orEmpty().trim() }
+        )
         val duration = song.optLong("duration", 0L).takeIf { it > 0L }
             ?: song.optLong("dt", 0L)
         return NeteaseSong(
@@ -708,7 +710,8 @@ object NeteaseRepository {
             album = album,
             durationMs = duration,
             artworkUrl = artwork,
-            fee = song.optInt("fee", 0)
+            fee = song.optInt("fee", 0),
+            albumId = albumObject?.optLong("id", 0L)?.takeIf { it > 0L }
         )
     }
 
@@ -828,6 +831,12 @@ object NeteaseRepository {
         val builder = "$API_BASE$path".toHttpUrl().newBuilder()
         params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
         return builder.build()
+    }
+
+    private fun normalizeArtwork(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty() || value == "null") return null
+        return if (value.startsWith("http://")) "https://" + value.removePrefix("http://") else value
     }
 
     private fun normalizeCookie(raw: String): String =

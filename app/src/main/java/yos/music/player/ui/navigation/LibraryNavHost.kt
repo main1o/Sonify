@@ -19,7 +19,7 @@ import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
 import yos.music.player.ui.pages.discovery.PersonalFmDetail
 import yos.music.player.ui.pages.discovery.RecentPlayedDetail
 import yos.music.player.ui.pages.gallery.MusicGalleryPage
-import yos.music.player.ui.pages.netease.NeteaseLibraryPage
+import yos.music.player.ui.pages.library.Library
 import yos.music.player.ui.pages.library.NormalMusic
 import yos.music.player.ui.pages.library.albums.AlbumInfo
 import yos.music.player.ui.pages.library.albums.CollectedAlbums
@@ -49,9 +49,17 @@ fun LibraryNavHost(
                 entryId = entry.id,
                 scrimTransition = cirroScrimTransition()
             ) {
-                NeteaseLibraryPage(
+                Library(
                     navController = navController,
-                    onOpenSettings = { navigator.openSettings(HouseId.Library) }
+                    onOpenSettings = { navigator.openSettings(HouseId.Library) },
+                    onOpenGallery = {
+                        if (BottomBarLayoutStore.isTabVisible(BottomBarTabId.Gallery)) {
+                            navigator.openGallery()
+                        } else {
+                            navController.navigate(UI.MusicGallery) { launchSingleTop = true }
+                        }
+                    },
+                    onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
                 )
             }
         }

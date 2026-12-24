@@ -1119,33 +1119,14 @@ object KugouRepository {
     /** 封面 URL 归一化。实现见顶层 [normalizeKugouImageUrl]（头像解析共用同一口径）。 */
     private fun resolveArtworkUrl(raw: String?): String? = normalizeKugouImageUrl(raw)
 
-    /** 关键词搜索在线歌曲。对应 Rust GET /search（type=song）。 */
+    /** 旧搜索页的歌曲搜索入口，统一委托网易云，再映射回旧展示模型。 */
     suspend fun searchSongs(keyword: String, page: Int = 1, pageSize: Int = 20): Result<List<KugouSearchSong>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().searchSongs(keyword, page, pageSize).fold(
-                    onSuccess = { json ->
-                        // 实测结构：{ status, data: { total, lists: [ {...} ] } }
-                        val data = json.optJSONObject("data") ?: json
-                        val list = data.optJSONArray("lists")
-                            ?: data.optJSONArray("songs")
-                            ?: data.optJSONArray("info")
-                        if (list == null) {
-                            return@fold Result.failure<List<KugouSearchSong>>(
-                                IllegalStateException("搜索响应缺少歌曲列表")
-                            )
-                        }
-                        val songs = (0 until list.length()).mapNotNull { i ->
-                            runCatching { parseSearchSong(list.getJSONObject(i)) }.getOrNull()
-                        }.filter { it.hash.isNotEmpty() }
-                        Result.success(songs)
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "searchSongs exception", e)
-                Result.failure(e)
-            }
+            NeteaseRepository.searchSongs(
+                keyword = keyword,
+                limit = pageSize.coerceAtLeast(1),
+                offset = ((page - 1).coerceAtLeast(0)) * pageSize
+            ).map { list -> list.map { it.toKugouSearchSong() } }
         }
 
     /** /search 歌曲条目解析（song 与 lyric 两类响应同构）；顺带登记收藏协议所需歌曲身份。 */
@@ -1479,37 +1460,7 @@ object KugouRepository {
      * imgurl|img_9|banner_9；封面经 [resolveArtworkUrl] 替换 {size} 并升级 https。
      */
     suspend fun getRankList(): Result<List<KugouRank>> = withContext(Dispatchers.IO) {
-        try {
-            val json = KugouApiService.getInstance().getRankList().getOrNull()
-                ?: return@withContext Result.failure(IOException("/rank/list 请求失败"))
-            val data = json.optJSONObject("data") ?: json
-            val arr = data.optJSONArray("info")
-                ?: data.optJSONArray("list")
-                ?: data.optJSONArray("ranks")
-                ?: return@withContext Result.success(emptyList())
-            val list = (0 until arr.length()).mapNotNull { i ->
-                runCatching {
-                    val r = arr.getJSONObject(i)
-                    val id = r.optString("rankid", r.optString("id", r.optString("rank_id")))
-                    val name = r.optString("rankname", r.optString("name"))
-                    if (id.isEmpty() || name.isEmpty()) return@runCatching null
-                    KugouRank(
-                        rankId = id,
-                        name = name,
-                        coverUrl = resolveArtworkUrl(
-                            r.optString("imgurl", r.optString("img_9", r.optString("banner_9")))
-                        ) ?: "",
-                        // 实测 /rank/list 无 songcount/song_count 字段（239KB 响应中 0 次出现），
-                        // 真实总数在每个榜单项的 extra.resp.all_total（如 TOP500→500）
-                        songCount = r.optInt("songcount", r.optInt("song_count",
-                            r.optJSONObject("extra")?.optJSONObject("resp")?.optInt("all_total", 0) ?: 0))
-                    )
-                }.getOrNull()
-            }
-            Result.success(list)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        NeteaseRepository.fetchToplists().map { charts -> charts.map { it.toKugouRank() } }
     }
 
     /**
@@ -1517,6 +1468,10 @@ object KugouRepository {
      * 上限 100 页防异常翻页；末页不足一页即停）。
      */
     suspend fun getRankSongs(rankId: String): Result<List<KugouRankSong>> = withContext(Dispatchers.IO) {
+        neteaseSongIdFromHash(rankId)?.let { playlistId ->
+            return@withContext NeteaseRepository.fetchPlaylistSongs(playlistId)
+                .map { list -> list.map { it.toKugouRankSong() } }
+        }
         try {
             val api = KugouApiService.getInstance()
             val all = mutableListOf<KugouRankSong>()
@@ -1672,7 +1627,16 @@ object KugouRepository {
     )
 
     /** 榜单歌曲 → 仅展示用 [YosMediaItem]（uri 为空，复用 MusicList Item 视觉规范）。 */
-    fun toDisplayMediaItem(song: KugouRankSong): YosMediaItem = YosMediaItem(
+    fun toDisplayMediaItem(song: KugouRankSong): YosMediaItem {
+        neteaseDisplayMediaItem(
+            hash = song.hash,
+            title = song.name,
+            artist = song.author,
+            album = song.albumName,
+            durationMs = song.durationSec * 1000L,
+            artworkUrl = song.artworkUrl
+        )?.let { return it }
+        return YosMediaItem(
         uri = null,
         mediaId = "kugou-online-${song.hash.lowercase()}",
         mimeType = "audio/mpeg",
@@ -1700,6 +1664,7 @@ object KugouRepository {
         modifiedDate = null,
         cdTrackNumber = null
     )
+    }
 
     // ---------- 新歌 / 新专辑 / 在线专辑（Discovery 第二阶段） ----------
 
@@ -1710,17 +1675,9 @@ object KugouRepository {
      */
     suspend fun getTopSongs(page: Int = 1, pageSize: Int = 30): Result<List<KugouNewSong>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().getTopSong(page).fold(
-                    onSuccess = { json ->
-                        Result.success(parseTopSongs(json))
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "getTopSongs exception", e)
-                Result.failure(e)
-            }
+            if (page > 1) return@withContext Result.success(emptyList())
+            NeteaseRepository.fetchNewSongs(pageSize.coerceAtLeast(1))
+                .map { list -> list.map { it.toKugouNewSong() } }
         }
 
     /**
@@ -1729,16 +1686,21 @@ object KugouRepository {
      */
     suspend fun getTopAlbums(page: Int = 1, pageSize: Int = 30): Result<List<KugouNewAlbum>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().getTopAlbum(page).fold(
-                    onSuccess = { json ->
-                        Result.success(parseTopAlbums(json))
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "getTopAlbums exception", e)
-                Result.failure(e)
+            if (page > 1) return@withContext Result.success(emptyList())
+            NeteaseRepository.fetchNewSongs(pageSize.coerceAtLeast(1) * 2).map { list ->
+                list.filter { it.albumId != null }
+                    .distinctBy { it.albumId }
+                    .take(pageSize.coerceAtLeast(1))
+                    .map { song ->
+                        KugouNewAlbum(
+                            albumId = "netease:${song.albumId}",
+                            name = song.album,
+                            singerName = song.artists,
+                            coverUrl = song.artworkUrl.orEmpty(),
+                            songCount = 0,
+                            publishTime = null
+                        )
+                    }
             }
         }
 
@@ -2143,36 +2105,19 @@ object KugouRepository {
 
     /** VIP 专属推荐（Discovery 顶部「VIP专属推荐」；`/top/card/youth?card_id=3006`）。 */
     suspend fun getVipRecommendSongs(pageSize: Int = 30): Result<List<KugouNewSong>> =
-        getTopCardYouthSongs(CARD_ID_VIP_RECOMMEND, pageSize)
+        NeteaseRepository.fetchNewSongs(pageSize).map { list -> list.map { it.toKugouNewSong() } }
 
     /** 小众宝藏佳作（Discovery「小众宝藏佳作」Music Story；`/top/card/youth?card_id=3004`）。 */
     suspend fun getNicheTreasureSongs(pageSize: Int = 30): Result<List<KugouNewSong>> =
-        getTopCardYouthSongs(CARD_ID_NICHE_TREASURE, pageSize)
+        NeteaseRepository.fetchPersonalFm().map { list -> list.map { it.toKugouNewSong() } }
 
     /**
      * 每日推荐歌曲（Discovery「每日推荐」；对齐 Dart getRecommendDaily）。
      * GET /recommend/songs → data.song_list[]（KMR 歌曲字段族，结构不定走通用解析）。
      * userid 经 authHeader() cookie 带入；未登录 Rust 侧回退 userid=0 的通用推荐。
      */
-    suspend fun getEverydayRecommendSongs(): Result<List<KugouNewSong>> = withContext(Dispatchers.IO) {
-        try {
-            KugouApiService.getInstance().getRecommendDailySongs().fold(
-                onSuccess = { json ->
-                    parseEverydayRecommendResult(
-                        root = json.toFieldMap(),
-                        artworkResolver = ::resolveArtworkUrl
-                    ) { hash, albumId, mixsongId, performers ->
-                        registerSongIdentity(hash, albumId, mixsongId, 0)
-                        registerPerformers(hash, performers)
-                    }
-                },
-                onFailure = { e -> Result.failure(e) }
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "getEverydayRecommendSongs exception", e)
-            Result.failure(e)
-        }
-    }
+    suspend fun getEverydayRecommendSongs(): Result<List<KugouNewSong>> =
+        NeteaseRepository.fetchNewSongs(30).map { list -> list.map { it.toKugouNewSong() } }
 
     /**
      * 私人FM 歌曲列表（Discovery「私人电台」；对齐 Dart getPersonalFm）。
@@ -2182,24 +2127,8 @@ object KugouRepository {
         mode: String = "normal",
         hash: String = "",
         songId: String = ""
-    ): Result<List<KugouNewSong>> = withContext(Dispatchers.IO) {
-        try {
-            KugouApiService.getInstance().getPersonalFm(mode = mode, hash = hash, songId = songId).fold(
-                onSuccess = { json ->
-                    val songs = parseSongDetailList(json)
-                    if (songs.isEmpty()) {
-                        Result.failure(IOException("私人FM 未返回歌曲（可能未登录或无可用推荐）"))
-                    } else {
-                        Result.success(songs)
-                    }
-                },
-                onFailure = { e -> Result.failure(e) }
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "getPersonalFmSongs exception", e)
-            Result.failure(e)
-        }
-    }
+    ): Result<List<KugouNewSong>> =
+        NeteaseRepository.fetchPersonalFm().map { list -> list.map { it.toKugouNewSong() } }
 
     /** 新歌 → 队列用 [YosMediaItem]（占位符 URI，真实 URL 由播放器惰性解析）。 */
     fun toQueueMediaItem(song: KugouNewSong): YosMediaItem = buildQueueItem(
@@ -2214,7 +2143,16 @@ object KugouRepository {
     internal fun onlineMediaId(hash: String): String = "kugou-online-${hash.lowercase()}"
 
     /** 新歌 → 仅展示用 [YosMediaItem]（uri 为空，复用 MusicList Item 视觉规范）。 */
-    fun toDisplayMediaItem(song: KugouNewSong): YosMediaItem = YosMediaItem(
+    fun toDisplayMediaItem(song: KugouNewSong): YosMediaItem {
+        neteaseDisplayMediaItem(
+            hash = song.hash,
+            title = song.name,
+            artist = song.author,
+            album = song.albumName,
+            durationMs = song.durationMs,
+            artworkUrl = song.artworkUrl
+        )?.let { return it }
+        return YosMediaItem(
         uri = null,
         mediaId = onlineMediaId(song.hash),
         mimeType = "audio/mpeg",
@@ -2242,6 +2180,7 @@ object KugouRepository {
         modifiedDate = null,
         cdTrackNumber = null
     )
+    }
 
     // ---------- 云端收藏（酷狗系统「我喜欢」，协议对齐 md3Music FavoritesProvider） ----------
 
@@ -2674,6 +2613,18 @@ object KugouRepository {
         durationMs: Long,
         artworkUrl: String?
     ): YosMediaItem {
+        neteaseSongIdFromHash(hash)?.let { id ->
+            return NeteaseRepository.toQueueMediaItem(
+                NeteaseSong(
+                    id = id,
+                    name = title,
+                    artists = artist,
+                    album = album.orEmpty(),
+                    durationMs = durationMs,
+                    artworkUrl = artworkUrl
+                )
+            )
+        }
         queueTrackMeta[hash.lowercase()] = title to artist
         return YosMediaItem(
         uri = placeholderUri(hash),
@@ -4173,6 +4124,10 @@ object KugouRepository {
         onProgress: ((loaded: Int, total: Int) -> Unit)? = null
     ): Result<List<KugouPlaylistTrack>> =
         withContext(Dispatchers.IO) {
+            neteaseSongIdFromHash(listid)?.let { playlistId ->
+                return@withContext NeteaseRepository.fetchPlaylistSongs(playlistId)
+                    .map { list -> list.map { it.toKugouPlaylistTrack() } }
+            }
             try {
                 val api = KugouApiService.getInstance()
                 val pageSize = 200
@@ -4408,17 +4363,9 @@ object KugouRepository {
      */
     suspend fun getRecommendPlaylists(page: Int = 1): Result<List<KugouRecommendPlaylist>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().getTopPlaylist(page).fold(
-                    onSuccess = { json ->
-                        Result.success(::parseRecommendPlaylists.invoke(json, ::resolveArtworkUrl))
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "getRecommendPlaylists exception", e)
-                Result.failure(e)
-            }
+            if (page > 1) return@withContext Result.success(emptyList())
+            NeteaseRepository.fetchPersonalizedPlaylists(12)
+                .map { list -> list.map { it.toKugouRecommendPlaylist() } }
         }
 
     private val recommendSongCountCache = ConcurrentHashMap<String, Int>()
@@ -4438,6 +4385,10 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
         withContext(Dispatchers.IO) {
             if (globalCollectionId.isBlank()) {
                 return@withContext Result.failure(IllegalArgumentException("globalCollectionId is blank"))
+            }
+            neteaseSongIdFromHash(globalCollectionId)?.let { playlistId ->
+                return@withContext NeteaseRepository.fetchPlaylistSongs(playlistId)
+                    .map { list -> list.size }
             }
             recommendSongCountCache[globalCollectionId]?.let { return@withContext Result.success(it) }
             try {
@@ -4472,6 +4423,10 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
         onProgress: ((loaded: Int, total: Int) -> Unit)? = null
     ): Result<List<KugouPlaylistTrack>> =
         withContext(Dispatchers.IO) {
+            neteaseSongIdFromHash(globalCollectionId)?.let { playlistId ->
+                return@withContext NeteaseRepository.fetchPlaylistSongs(playlistId)
+                    .map { list -> list.map { it.toKugouPlaylistTrack() } }
+            }
             try {
                 val api = KugouApiService.getInstance()
                 val pageSize = 30
@@ -4753,7 +4708,16 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
     private const val TAIL_PAGE_FALLBACKS = 2
 
     /** 搜索结果 → 仅展示用 [YosMediaItem]（uri 为空，复用现有 MusicList Item 视觉规范）。 */
-    fun toDisplayMediaItem(song: KugouSearchSong): YosMediaItem = YosMediaItem(
+    fun toDisplayMediaItem(song: KugouSearchSong): YosMediaItem {
+        neteaseDisplayMediaItem(
+            hash = song.hash,
+            title = song.name,
+            artist = song.author,
+            album = null,
+            durationMs = song.duration,
+            artworkUrl = song.artworkUrl
+        )?.let { return it }
+        return YosMediaItem(
         uri = null,
         mediaId = "kugou-online-${song.hash.lowercase()}",
         mimeType = "audio/mpeg",
@@ -4781,9 +4745,19 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
         modifiedDate = null,
         cdTrackNumber = null
     )
+    }
 
     /** 歌单歌曲 → 仅展示用 [YosMediaItem]（uri 为空，复用现有 MusicList Item 视觉规范）。 */
-    fun toDisplayMediaItem(track: KugouPlaylistTrack): YosMediaItem = YosMediaItem(
+    fun toDisplayMediaItem(track: KugouPlaylistTrack): YosMediaItem {
+        neteaseDisplayMediaItem(
+            hash = track.hash,
+            title = track.name,
+            artist = track.artist,
+            album = track.album,
+            durationMs = track.durationMs,
+            artworkUrl = track.coverUrl
+        )?.let { return it }
+        return YosMediaItem(
         uri = null,
         mediaId = "kugou-online-${track.hash.lowercase()}",
         mimeType = "audio/mpeg",
@@ -4811,6 +4785,7 @@ suspend fun getRecommendPlaylistSongCount(globalCollectionId: String): Result<In
         modifiedDate = null,
         cdTrackNumber = null
     )
+    }
 }
 
 internal data class ParsedUserPlaylistsPayload(
