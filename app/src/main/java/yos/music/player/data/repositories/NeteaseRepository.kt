@@ -733,6 +733,9 @@ object NeteaseRepository {
         requestedLevel: String = currentQuality()
     ): NeteaseResolvedUrl {
         ensureRestored()
+        // 账号有 VIP：只使用网易云官方音源，官方拿不到也不回退第三方；
+        // 非 VIP：官方只有试听/无地址时，才走备用音源链。
+        val isVip = NeteaseAccountState.isVip
         val cleanId = songId.trim().toLongOrNull()
             ?: throw IOException("网易云歌曲 id 无效: $songId")
         var lastMessage = "接口未返回播放地址"
@@ -765,8 +768,8 @@ object NeteaseRepository {
                 level = item.optString("level").takeIf { it.isNotBlank() } ?: level,
                 trial = trial
             )
-            if (trial) {
-                // 会员试听片段 / 需要 VIP 的歌曲：优先走备用音源拿完整歌曲，失败才退回试听。
+            if (trial && !isVip) {
+                // 非 VIP 遇到会员试听片段：走备用音源拿完整歌曲，失败才退回试听。
                 val fallback = resolveAlternativeFallback(songId)
                 if (fallback != null) return NeteaseResolvedUrl(fallback, "standard", trial = false)
             }
@@ -774,9 +777,11 @@ object NeteaseRepository {
         }
         // 对应 SPlayer /api/unblock/netease：官方接口因版权/VIP 拿不到地址时，
         // 用 GD 音乐台按网易云歌曲 id 取备用地址。外发请求不携带用户 Cookie。
-        val fallback = resolveAlternativeFallback(songId)
-        if (fallback != null) {
-            return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
+        if (!isVip) {
+            val fallback = resolveAlternativeFallback(songId)
+            if (fallback != null) {
+                return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
+            }
         }
         throw IOException("网易云播放地址不可用: $lastMessage")
     }
