@@ -56,6 +56,16 @@ data class NeteasePlaylist(
     val creatorName: String? = null
 )
 
+/** 网易云榜单；id 可直接作为歌单 id 拉取完整曲目。 */
+data class NeteaseChart(
+    val id: Long,
+    val name: String,
+    val coverUrl: String?,
+    val trackCount: Int,
+    val updateFrequency: String? = null,
+    val topSongs: List<String> = emptyList()
+)
+
 data class NeteaseResolvedUrl(
     val url: String,
     val level: String?,
@@ -175,17 +185,17 @@ object NeteaseRepository {
         private set
 
     @Volatile
-    private var requestedPlaylistId: Long? = null
+    private var requestedPlaylist: NeteasePlaylist? = null
 
-    /** 资料库点击网易云歌单时写入，NeteaseHome 加载列表后自动打开。 */
-    fun requestPlaylist(playlistId: Long) {
-        requestedPlaylistId = playlistId
+    /** 首页/榜单/资料库点击歌单时写入，NeteaseHome 自动打开（可来自任意网易云歌单）。 */
+    fun requestPlaylist(playlist: NeteasePlaylist) {
+        requestedPlaylist = playlist
     }
 
-    fun consumeRequestedPlaylistId(): Long? = synchronized(lock) {
-        val id = requestedPlaylistId
-        requestedPlaylistId = null
-        id
+    fun consumeRequestedPlaylist(): NeteasePlaylist? = synchronized(lock) {
+        val playlist = requestedPlaylist
+        requestedPlaylist = null
+        playlist
     }
 
     private data class EapiResponse(val body: JSONObject, val cookie: String)
@@ -550,6 +560,98 @@ object NeteaseRepository {
             favoriteIds.value = if (like) favoriteIds.value + songId else favoriteIds.value - songId
             favoritesRevision.value++
             Unit
+        }
+    }
+
+    // ---------- 首页 / 榜单 / FM ----------
+
+    suspend fun fetchPersonalizedPlaylists(limit: Int = 10): Result<List<NeteasePlaylist>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureRestored()
+                val body = getJson(
+                    apiUrl("/api/personalized/playlist", "limit" to limit.toString()),
+                    withCookie = true
+                )
+                val array = body.optJSONArray("result") ?: JSONArray()
+                (0 until array.length()).mapNotNull { index ->
+                    val item = array.optJSONObject(index) ?: return@mapNotNull null
+                    val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNull null
+                    NeteasePlaylist(
+                        id = id,
+                        name = item.optString("name").trim().ifEmpty { "推荐歌单" },
+                        coverUrl = (item.opt("picUrl") as? String)?.trim()?.ifEmpty { null },
+                        trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
+                        liked = false,
+                        creatorName = item.optJSONObject("creator")
+                            ?.optString("nickname")
+                            ?.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+        }
+
+    suspend fun fetchToplists(): Result<List<NeteaseChart>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(apiUrl("/api/toplist/detail"), withCookie = true)
+            val array = body.optJSONArray("list") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNull null
+                val topSongs = ArrayList<String>()
+                val tracks = item.optJSONArray("tracks")
+                if (tracks != null) {
+                    for (i in 0 until tracks.length()) {
+                        val track = tracks.optJSONObject(i) ?: continue
+                        val first = track.optString("first").trim()
+                        val second = track.optString("second").trim()
+                        if (first.isNotEmpty()) {
+                            topSongs.add(if (second.isNotEmpty()) "$first - $second" else first)
+                        }
+                    }
+                }
+                NeteaseChart(
+                    id = id,
+                    name = item.optString("name").trim().ifEmpty { "榜单" },
+                    coverUrl = (item.opt("coverImgUrl") as? String)?.trim()?.ifEmpty { null },
+                    trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
+                    updateFrequency = item.optString("updateFrequency").takeIf { it.isNotBlank() },
+                    topSongs = topSongs
+                )
+            }
+        }
+    }
+
+    suspend fun fetchNewSongs(limit: Int = 20): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(
+                apiUrl(
+                    "/api/personalized/newsong",
+                    "type" to "recommend",
+                    "limit" to limit.toString()
+                ),
+                withCookie = true
+            )
+            val array = body.optJSONArray("result") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val song = parseSong(item.optJSONObject("song")) ?: return@mapNotNull null
+                val picUrl = (item.opt("picUrl") as? String)?.trim().orEmpty()
+                if (picUrl.isEmpty()) song else song.copy(artworkUrl = song.artworkUrl ?: picUrl)
+            }
+        }
+    }
+
+    suspend fun fetchPersonalFm(): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(apiUrl("/api/v1/radio/get"), withCookie = true)
+            val array = body.optJSONArray("data") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseSong(array.optJSONObject(index))
+            }
         }
     }
 

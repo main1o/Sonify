@@ -11,7 +11,6 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.cirro.CirroNavHost
 import yos.music.player.ui.navigation.cirro.CirroRouteTransitionStyle
 import yos.music.player.ui.navigation.cirro.composable
-import yos.music.player.ui.pages.discovery.Discovery
 import yos.music.player.ui.pages.discovery.EverydayRecommendDetail
 import yos.music.player.ui.pages.discovery.NewAlbumsDetail
 import yos.music.player.ui.pages.discovery.NewSongsDetail
@@ -19,15 +18,16 @@ import yos.music.player.ui.pages.discovery.NicheTreasureDetail
 import yos.music.player.ui.pages.discovery.PersonalFmDetail
 import yos.music.player.ui.pages.discovery.RankDetail
 import yos.music.player.ui.pages.discovery.RankListDetail
+import yos.music.player.ui.pages.netease.NeteaseDiscoveryPage
+import yos.music.player.ui.pages.netease.NeteaseGalleryPage
+import yos.music.player.ui.pages.netease.NeteaseSearchPage
 import yos.music.player.ui.pages.discovery.RecentPlayedDetail
 import yos.music.player.ui.pages.discovery.RecommendPlaylistsDetail
 import yos.music.player.ui.pages.discovery.VipRecommendDetail
-import yos.music.player.ui.pages.gallery.MusicGalleryPage
 import yos.music.player.ui.pages.library.albums.AlbumInfo
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylistDetail
 import yos.music.player.ui.pages.recognition.SongRecognitionPage
 import yos.music.player.ui.pages.search.IpZoneDetailPage
-import yos.music.player.ui.pages.search.SearchPage
 
 @Composable
 fun HomeNavHost(
@@ -49,43 +49,21 @@ fun HomeNavHost(
                 entryId = entry.id,
                 scrimTransition = cirroScrimTransition()
             ) {
-                Discovery(
+                NeteaseDiscoveryPage(
                     navController = navController,
-                    onOpenSettings = { navigator.openSettings(HouseId.Home) },
-                    onOpenSearch = { NavGuard.run { navController.navigate(UI.Search) } },
-                    onOpenOnlinePlaylist = { selection -> navController.navigate(selection.toRoute()) }
+                    onOpenSettings = { navigator.openSettings(HouseId.Home) }
                 )
             }
         }
-        // 底栏隐藏「搜索」时由主页顶栏入口推入：保留完整 SearchPage 体验，并通过锚定右上角的
-        // OriginDepth 景深弹簧转场实现与主页的连贯过渡。
         composable(
             route = UI.Search,
             transitionStyle = CirroRouteTransitionStyle.OriginDepth(),
-        ) { entry ->
-            val houseActive = LocalHouseActive.current
-            val isAtSearchEntryState = remember(navController, entry.id) {
-                mutableStateOf(navController.currentBackStackEntry?.id == entry.id)
-            }
-            LaunchedEffect(navController, entry.id) {
-                navController.currentBackStackEntryFlow.collect { backStackEntry ->
-                    isAtSearchEntryState.value = backStackEntry.id == entry.id
-                }
-            }
-            val isSearchEntryVisibleState = remember(houseActive, isAtSearchEntryState) {
-                derivedStateOf { houseActive.value && isAtSearchEntryState.value }
-            }
-            PageGradientRoot(
-                entryId = entry.id,
-                scrimTransition = cirroScrimTransition()
-            ) {
-                SearchPage(
-                    navController = navController,
-                    onOpenSettings = { navigator.openSettings(HouseId.Home) },
-                    onBack = { navController.popBackStackSafely() },
-                    visibleState = isSearchEntryVisibleState
-                )
-            }
+        ) {
+            NeteaseSearchPage(
+                navController = navController,
+                onOpenSettings = { navigator.openSettings(HouseId.Home) },
+                onBack = { navController.popBackStackSafely() }
+            )
         }
         composable(UI.SongRecognition) {
             SongRecognitionPage(navController = navController)
@@ -104,7 +82,7 @@ fun HomeNavHost(
             )
         }
         composable(UI.MusicGallery) {
-            MusicGalleryPage(navController = navController)
+            NeteaseGalleryPage(navController = navController)
         }
         composable(UI.RecentPlayedDetail) { RecentPlayedDetail(navController) }
         composable(UI.EverydayRecommendDetail) { EverydayRecommendDetail(navController) }

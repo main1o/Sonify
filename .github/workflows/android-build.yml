@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -80,3 +80,18 @@ jobs:
           name: sonify-unit-test-report
           path: app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
+
+      - name: Publish Latest release
+        if: ${{ github.ref_type == 'branch' && (github.ref_name == 'master' || github.ref_name == 'main') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          cp "$APK" Sonify-latest.apk
+          NOTES="Automated build from ${GITHUB_SHA::7}. Unit tests passed. Signed with the fixed Sonify key."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest Sonify-latest.apk --clobber
+            gh release edit latest --title "Latest" --notes "$NOTES" --latest
+          else
+            gh release create latest Sonify-latest.apk --title "Latest" --notes "$NOTES" --target "$GITHUB_SHA" --latest
+          fi

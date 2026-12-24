@@ -17,12 +17,12 @@ import yos.music.player.ui.pages.discovery.PersonalFmDetail
 import yos.music.player.ui.pages.discovery.RankDetail
 import yos.music.player.ui.pages.discovery.RankListDetail
 import yos.music.player.ui.pages.discovery.RecommendPlaylistsDetail
-import yos.music.player.ui.pages.gallery.MusicGalleryPage
 import yos.music.player.ui.pages.library.albums.AlbumInfo
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylistDetail
 import yos.music.player.ui.pages.recognition.SongRecognitionPage
 import yos.music.player.ui.pages.search.IpZoneDetailPage
-import yos.music.player.ui.pages.search.SearchPage
+import yos.music.player.ui.pages.netease.NeteaseGalleryPage
+import yos.music.player.ui.pages.netease.NeteaseSearchPage
 
 @Composable
 fun SearchNavHost(
@@ -36,28 +36,13 @@ fun SearchNavHost(
         modifier = modifier
     ) {
         composable(UI.Search) { entry ->
-            val houseActive = LocalHouseActive.current
-            val isAtSearchRootState = remember(navController) {
-                mutableStateOf((navController.currentBackStackEntry?.destination?.route ?: UI.Search) == UI.Search)
-            }
-            LaunchedEffect(navController) {
-                navController.currentBackStackEntryFlow.collect { backStackEntry ->
-                    isAtSearchRootState.value = (backStackEntry.destination.route ?: UI.Search) == UI.Search
-                }
-            }
-            val isSearchRootVisibleState = remember(houseActive, isAtSearchRootState) {
-                derivedStateOf { houseActive.value && isAtSearchRootState.value }
-            }
-            // 封面取色渐变只作用于本 Tab 根页；二级页不包，继续用各自提取色。
-            // cirroScrimTransition 让底栏渐隐遮罩同时跟随 Tab 切换与 Cirro 卡片展开/缩回同帧换色。
             PageGradientRoot(
                 entryId = entry.id,
                 scrimTransition = cirroScrimTransition()
             ) {
-                SearchPage(
+                NeteaseSearchPage(
                     navController = navController,
-                    onOpenSettings = { navigator.openSettings(HouseId.Search) },
-                    visibleState = isSearchRootVisibleState
+                    onOpenSettings = { navigator.openSettings(HouseId.Search) }
                 )
             }
         }
@@ -94,7 +79,7 @@ fun SearchNavHost(
         composable(UI.NewSongsDetail) { NewSongsDetail(navController) }
         composable(UI.EverydayRecommendDetail) { EverydayRecommendDetail(navController) }
         composable(UI.PersonalFmDetail) { PersonalFmDetail(navController) }
-        composable(UI.MusicGallery) { MusicGalleryPage(navController) }
+        composable(UI.MusicGallery) { NeteaseGalleryPage(navController) }
         composable(UI.RankDetail) { entry ->
             RankDetail(
                 navController = navController,

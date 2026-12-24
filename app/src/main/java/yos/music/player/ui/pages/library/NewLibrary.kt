@@ -855,7 +855,7 @@ fun NewLibrary(
                 }
             }
             is CollectionEntry.NeteasePlaylistEntry -> {
-                NeteaseRepository.requestPlaylist(entry.playlist.id)
+                NeteaseRepository.requestPlaylist(entry.playlist)
                 NavGuard.run {
                     navController.toUI(UI.Settings.NeteaseHome)
                 }

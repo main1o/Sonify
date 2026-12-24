@@ -7,7 +7,7 @@ import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.cirro.CirroNavHost
 import yos.music.player.ui.navigation.cirro.composable
 import yos.music.player.ui.pages.library.albums.AlbumInfo
-import yos.music.player.ui.pages.gallery.MusicGalleryPage
+import yos.music.player.ui.pages.netease.NeteaseGalleryPage
 import yos.music.player.ui.pages.library.playlists.OnlinePlaylistDetail
 
 @Composable
@@ -22,7 +22,7 @@ fun GalleryNavHost(
         modifier = modifier
     ) {
         composable(UI.MusicGallery) {
-            MusicGalleryPage(navController, isTabRoot = true)
+            NeteaseGalleryPage(navController)
         }
         composable(
             route = UI.OnlinePlaylistDetailPattern,

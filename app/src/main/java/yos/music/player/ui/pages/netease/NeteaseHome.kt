@@ -201,8 +201,9 @@ fun NeteaseHome(navController: NavController) {
         playlists.firstOrNull { it.liked }?.id?.let { likedId ->
             NeteaseRepository.refreshFavoriteIds(likedId)
         }
-        NeteaseRepository.consumeRequestedPlaylistId()?.let { requestedId ->
-            playlists.firstOrNull { it.id == requestedId }?.let { openPlaylist(it) }
+        NeteaseRepository.consumeRequestedPlaylist()?.let { requested ->
+            val target = playlists.firstOrNull { it.id == requested.id } ?: requested
+            openPlaylist(target)
         }
     }
 
@@ -541,7 +542,7 @@ private fun NeteaseAccountHeader(
 }
 
 @Composable
-private fun SectionHeader(
+internal fun SectionHeader(
     title: String,
     actionText: String?,
     onAction: (() -> Unit)?,
@@ -608,7 +609,7 @@ internal fun PlaylistDetailHeader(playlist: NeteasePlaylist, songCount: Int) {
 }
 
 @Composable
-private fun NeteasePlaylistRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
+internal fun NeteasePlaylistRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
