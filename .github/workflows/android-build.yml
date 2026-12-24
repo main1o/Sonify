@@ -59,6 +59,7 @@ jobs:
           SONIFY_KEYSTORE_PASSWORD: ${{ secrets.SONIFY_KEYSTORE_PASSWORD }}
           SONIFY_KEY_ALIAS: ${{ secrets.SONIFY_KEY_ALIAS }}
           SONIFY_KEY_PASSWORD: ${{ secrets.SONIFY_KEY_PASSWORD }}
+          SONIFY_BUILD_NUMBER: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK signer
@@ -85,10 +86,12 @@ jobs:
         if: ${{ github.ref_type == 'branch' && (github.ref_name == 'master' || github.ref_name == 'main') }}
         env:
           GH_TOKEN: ${{ github.token }}
+          SONIFY_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
           cp "$APK" Sonify-latest.apk
-          NOTES="Automated build from ${GITHUB_SHA::7}. Unit tests passed. Signed with the fixed Sonify key."
+          BASE_VERSION=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)
+          NOTES="Automated build from ${GITHUB_SHA::7}. Version ${BASE_VERSION}.${SONIFY_BUILD_NUMBER}. Unit tests passed. Signed with the fixed Sonify key."
           if gh release view latest >/dev/null 2>&1; then
             gh release upload latest Sonify-latest.apk --clobber
             gh release edit latest --title "Latest" --notes "$NOTES" --latest

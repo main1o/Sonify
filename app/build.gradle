@@ -16,6 +16,8 @@ def signKeyPassword = System.getenv("SONIFY_KEY_PASSWORD") ?: localSigningProps.
 def hasPersistentSigning = signStoreFile && new File(signStoreFile).isFile() &&
         signStorePassword && signKeyAlias && signKeyPassword
 
+def sonifyBuildNumber = (System.getenv("SONIFY_BUILD_NUMBER") ?: "0").toInteger()
+
 android {
     namespace 'yos.music.player'
     compileSdk 37
@@ -32,8 +34,10 @@ android {
         minSdk 31
         targetSdk 34
         // 版本号单一来源在根目录 gradle.properties（APP_VERSION_*），在此读取
-        versionCode APP_VERSION_CODE.toInteger()
-        versionName APP_VERSION_NAME
+        // CI 每次发布使用 github.run_number 递增，不创建版本 tag；
+        // 本地构建没有该环境变量时保持 gradle.properties 的基线版本。
+        versionCode APP_VERSION_CODE.toInteger() + sonifyBuildNumber
+        versionName(sonifyBuildNumber > 0 ? "${APP_VERSION_NAME}.${sonifyBuildNumber}" : APP_VERSION_NAME)
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
