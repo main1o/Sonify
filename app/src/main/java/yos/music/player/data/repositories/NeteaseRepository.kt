@@ -1,6 +1,7 @@
 package yos.music.player.data.repositories
 
 import android.net.Uri
+import androidx.compose.runtime.mutableStateOf
 import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -157,6 +158,17 @@ object NeteaseRepository {
     private var anonymousToken: String = ""
     @Volatile
     private var restored = false
+
+    /** 当前账号「我喜欢的音乐」中的歌曲 id，供红心状态与喜欢操作 O(1) 查询。 */
+    val favoriteIds = mutableStateOf<Set<Long>>(emptySet())
+
+    /** 红心变更信号：喜欢页据此静默重新拉取歌单，避免切回时仍显示旧列表。 */
+    val favoritesRevision = mutableStateOf(0)
+
+    /** 最近一次列表响应里的「我喜欢的音乐」，喜欢页刷新时省掉一次 user/playlist 请求。 */
+    @Volatile
+    var likedPlaylist: NeteasePlaylist? = null
+        private set
 
     private data class EapiResponse(val body: JSONObject, val cookie: String)
 
@@ -347,6 +359,9 @@ object NeteaseRepository {
             mmkv.removeValueForKey(KEY_NICKNAME)
             mmkv.removeValueForKey(KEY_AVATAR)
         }
+        favoriteIds.value = emptySet()
+        likedPlaylist = null
+        favoritesRevision.value++
         NeteaseAccountState.clear()
     }
 
@@ -389,7 +404,7 @@ object NeteaseRepository {
                 withCookie = true
             )
             val array = body.optJSONArray("playlist") ?: JSONArray()
-            (0 until array.length()).mapNotNull { index ->
+            val list = (0 until array.length()).mapNotNull { index ->
                 val item = array.optJSONObject(index) ?: return@mapNotNull null
                 val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNull null
                 val name = item.optString("name").trim().ifEmpty { "未命名歌单" }
@@ -404,6 +419,8 @@ object NeteaseRepository {
                         ?.takeIf { it.isNotBlank() }
                 )
             }
+            likedPlaylist = list.firstOrNull { it.liked }
+            list
         }
     }
 
@@ -449,6 +466,56 @@ object NeteaseRepository {
             (0 until tracks.length()).mapNotNull { index ->
                 parseSong(tracks.optJSONObject(index))
             }
+        }
+    }
+
+    /** 刷新当前账号喜欢的歌曲 id；可传入已拿到的「我喜欢的音乐」歌单 id 省一次列表请求。 */
+    suspend fun refreshFavoriteIds(playlistId: Long? = null): Result<Set<Long>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureRestored()
+                val id = playlistId ?: fetchUserPlaylists().getOrThrow()
+                    .firstOrNull { it.liked }?.id
+                    ?: throw IOException("未找到「我喜欢的音乐」歌单")
+                val detail = getJson(
+                    apiUrl(
+                        "/api/v6/playlist/detail",
+                        "id" to id.toString(),
+                        "n" to "100000",
+                        "s" to "8"
+                    ),
+                    withCookie = true
+                )
+                val array = detail.optJSONObject("playlist")?.optJSONArray("trackIds")
+                val ids = HashSet<Long>()
+                if (array != null) {
+                    for (i in 0 until array.length()) {
+                        val trackId = array.optJSONObject(i)?.optLong("id", 0L) ?: 0L
+                        if (trackId > 0L) ids.add(trackId)
+                    }
+                }
+                favoriteIds.value = ids
+                ids
+            }
+        }
+
+    /** 网易云红心：写入 /api/radio/like 并同步本地状态（失败不改集合）。 */
+    suspend fun setSongLike(songId: Long, like: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val data = JSONObject()
+                .put("alg", "itembased")
+                .put("trackId", songId)
+                .put("like", like)
+                .put("time", "3")
+            val body = weapiPost("/api/radio/like", data, includeUserCookie = true).body
+            val code = body.optInt("code")
+            if (code != 200) {
+                throw IOException(body.optString("message").ifBlank { "网易云喜欢操作失败: $code" })
+            }
+            favoriteIds.value = if (like) favoriteIds.value + songId else favoriteIds.value - songId
+            favoritesRevision.value++
+            Unit
         }
     }
 
@@ -830,6 +897,52 @@ object NeteaseRepository {
             }
             val json = runCatching { JSONObject(text) }.getOrNull()
                 ?: throw IOException("网易云 EAPI 响应不是 JSON: ${text.take(160)}")
+            val setCookie = response.headers("Set-Cookie").joinToString("; ") { it.substringBefore(';') }
+            return EapiResponse(json, normalizeCookie(setCookie))
+        }
+    }
+
+    /** 登录态 WEAPI 请求（红心等写操作与 SPlayer 使用同一链路）。 */
+    private fun weapiPost(
+        uri: String,
+        data: JSONObject,
+        includeUserCookie: Boolean
+    ): EapiResponse {
+        ensureRestored()
+        val header = eapiHeader()
+        val musicU = cookieValue("MUSIC_U")
+        if (includeUserCookie && musicU.isNotBlank()) header.put("MUSIC_U", musicU)
+        val musicA = cookieValue("MUSIC_A")
+        val anon = if (musicA.isNotBlank()) musicA else anonymousToken
+        if (musicU.isBlank() && anon.isNotBlank()) header.put("MUSIC_A", anon)
+        val payload = JSONObject()
+            .put("e_r", false)
+            .put("csrf_token", cookieValue("__csrf"))
+        val keys = data.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            payload.put(key, data.opt(key))
+        }
+        val (params, encSecKey) = weapiEncrypt(payload.toString())
+        val request = Request.Builder()
+            .url("$API_BASE/weapi/${uri.removePrefix("/api/")}")
+            .header("User-Agent", DEFAULT_UA)
+            .header("Referer", "https://music.163.com/")
+            .header("Cookie", cookieHeader(header))
+            .post(
+                FormBody.Builder()
+                    .add("params", params)
+                    .add("encSecKey", encSecKey)
+                    .build()
+            )
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("网易云 WEAPI HTTP ${response.code}: ${text.take(160)}")
+            }
+            val json = runCatching { JSONObject(text) }.getOrNull()
+                ?: throw IOException("网易云 WEAPI 响应不是 JSON: ${text.take(160)}")
             val setCookie = response.headers("Set-Cookie").joinToString("; ") { it.substringBefore(';') }
             return EapiResponse(json, normalizeCookie(setCookie))
         }

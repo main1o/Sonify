@@ -5,8 +5,8 @@ import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.native.KugouApiService
 
-/** 歌曲来源：收藏按来源分流（本地 ↔ 酷狗云端完全分离，互不同步）。 */
-enum class MusicSource { LOCAL, KUGOU }
+/** 歌曲来源：收藏按来源分流（本地 / 酷狗 / 网易云互不同步）。 */
+enum class MusicSource { LOCAL, KUGOU, NETEASE }
 
 /**
  * 统一收藏门面：UI 只有一个「收藏」概念，底层按歌曲来源分流。
@@ -20,9 +20,15 @@ enum class MusicSource { LOCAL, KUGOU }
  */
 object FavoriteRepository {
 
-    /** 来源判定：在线歌曲 mediaId 形如 kugou-online-<hash>（播放链既有约定），其余为本地。 */
-    fun sourceOf(song: YosMediaItem): MusicSource =
-        if (song.mediaId?.startsWith("kugou-online-") == true) MusicSource.KUGOU else MusicSource.LOCAL
+    /** 来源判定：在线歌曲 mediaId 形如 kugou-online-<hash> / netease-online-<id>，其余为本地。 */
+    fun sourceOf(song: YosMediaItem): MusicSource = when {
+        song.mediaId?.startsWith("kugou-online-") == true -> MusicSource.KUGOU
+        song.mediaId?.startsWith("netease-online-") == true -> MusicSource.NETEASE
+        else -> MusicSource.LOCAL
+    }
+
+    internal fun neteaseId(song: YosMediaItem): Long? =
+        song.mediaId?.removePrefix("netease-online-")?.toLongOrNull()?.takeIf { it > 0L }
 
     internal fun kugouHash(song: YosMediaItem): String? =
         song.mediaId?.removePrefix("kugou-online-")?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -30,6 +36,7 @@ object FavoriteRepository {
     /** 稳定的收藏键（用于单行 Compose 状态订阅与复用 key）：在线返回小写 hash，本地返回 Uri。 */
     fun favoriteKey(song: YosMediaItem): Any? = when (sourceOf(song)) {
         MusicSource.KUGOU -> kugouHash(song)
+        MusicSource.NETEASE -> neteaseId(song)
         MusicSource.LOCAL -> song.uri
     }
 
@@ -39,6 +46,11 @@ object FavoriteRepository {
         MusicSource.KUGOU -> {
             val hash = kugouHash(song) ?: return false
             KugouRepository.favoriteHashes.value.contains(hash)
+        }
+
+        MusicSource.NETEASE -> {
+            val id = neteaseId(song) ?: return false
+            NeteaseRepository.favoriteIds.value.contains(id)
         }
     }
 
@@ -70,6 +82,15 @@ object FavoriteRepository {
             }
             result
         }
+
+        MusicSource.NETEASE -> {
+            val id = neteaseId(song)
+                ?: return Result.failure(IllegalStateException("网易云歌曲缺少 id"))
+            if (!yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
+                return Result.failure(IllegalStateException("请先登录网易云账号"))
+            }
+            NeteaseRepository.setSongLike(id, true)
+        }
         }
     }
     /**
@@ -97,6 +118,15 @@ object FavoriteRepository {
                 KugouSyncCoordinator.notifyFavoritesChanged()
             }
             result
+        }
+
+        MusicSource.NETEASE -> {
+            val id = neteaseId(song)
+                ?: return Result.failure(IllegalStateException("网易云歌曲缺少 id"))
+            if (!yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
+                return Result.failure(IllegalStateException("请先登录网易云账号"))
+            }
+            NeteaseRepository.setSongLike(id, false)
         }
         }
     }

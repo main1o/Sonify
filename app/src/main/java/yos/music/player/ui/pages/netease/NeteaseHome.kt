@@ -184,6 +184,7 @@ fun NeteaseHome(navController: NavController) {
             playlistsError = null
             playlistsLoading = false
             selectedPlaylist = null
+            NeteaseRepository.favoriteIds.value = emptySet()
             return@LaunchedEffect
         }
         playlistsLoading = true
@@ -197,6 +198,9 @@ fun NeteaseHome(navController: NavController) {
             playlistsError = failure.message ?: "歌单加载失败"
         }
         playlistsLoading = false
+        playlists.firstOrNull { it.liked }?.id?.let { likedId ->
+            NeteaseRepository.refreshFavoriteIds(likedId)
+        }
     }
 
     BackHandler(enabled = selectedPlaylist != null) {
@@ -248,7 +252,8 @@ fun NeteaseHome(navController: NavController) {
                         }
                         itemsIndexed(
                             items = playlistSongs,
-                            key = { index, song -> "${selected.id}:${song.id}:$index" }
+                            key = { index, song -> "${selected.id}:${song.id}:$index" },
+                            contentType = { _, _ -> "netease_playlist_song" }
                         ) { index, song ->
                             NeteaseSongRow(
                                 song = song,
@@ -312,7 +317,8 @@ fun NeteaseHome(navController: NavController) {
                     }
                     itemsIndexed(
                         items = results,
-                        key = { index, song -> "search:${song.id}:$index" }
+                        key = { index, song -> "search:${song.id}:$index" },
+                        contentType = { _, _ -> "netease_search_song" }
                     ) { index, song ->
                         NeteaseSongRow(
                             song = song,
@@ -382,7 +388,8 @@ fun NeteaseHome(navController: NavController) {
                             }
                             itemsIndexed(
                                 items = others,
-                                key = { _, playlist -> playlist.id }
+                                key = { _, playlist -> playlist.id },
+                                contentType = { _, _ -> "netease_playlist" }
                             ) { _, playlist ->
                                 NeteasePlaylistRow(
                                     playlist = playlist,
@@ -435,7 +442,8 @@ fun NeteaseHome(navController: NavController) {
                         items = localSongs,
                         key = { index, song ->
                             "local:$index:" + (song.mediaId ?: song.uri?.toString() ?: "")
-                        }
+                        },
+                        contentType = { _, _ -> "local_song" }
                     ) { index, song ->
                         LocalSongRow(song = song, onClick = { playLocal(index) })
                     }
@@ -554,7 +562,7 @@ private fun SectionHeader(
 }
 
 @Composable
-private fun PlaylistDetailHeader(playlist: NeteasePlaylist, songCount: Int) {
+internal fun PlaylistDetailHeader(playlist: NeteasePlaylist, songCount: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -637,7 +645,7 @@ private fun NeteasePlaylistRow(playlist: NeteasePlaylist, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlayAllCard(count: Int, onClick: () -> Unit) {
+internal fun PlayAllCard(count: Int, onClick: () -> Unit) {
     RoundColumn(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
         Row(
             modifier = Modifier
@@ -661,7 +669,7 @@ private fun PlayAllCard(count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun NeteaseSongRow(song: NeteaseSong, onClick: () -> Unit) {
+internal fun NeteaseSongRow(song: NeteaseSong, onClick: () -> Unit) {
     MediaRow(
         artworkUrl = song.artworkUrl,
         title = song.name,

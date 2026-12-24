@@ -3,37 +3,45 @@ package yos.music.player.ui.pages.library.playlists
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import yos.music.player.R
-import yos.music.player.data.objects.KugouAccountState
-import yos.music.player.data.objects.KugouSyncCoordinator
-import yos.music.player.data.objects.PlaylistCoverCache
-import yos.music.player.data.repositories.KugouRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import yos.music.player.code.MediaController
+import yos.music.player.data.objects.NeteaseAccountState
+import yos.music.player.data.repositories.NeteasePlaylist
+import yos.music.player.data.repositories.NeteaseRepository
+import yos.music.player.data.repositories.NeteaseSong
 import yos.music.player.ui.navigation.PageScrimTransition
-import yos.music.player.ui.navigation.PlaylistSelection
-import yos.music.player.ui.navigation.preloadPlaylistBackdropColor
-import yos.music.player.ui.pages.library.OnlineStatusItem
+import yos.music.player.ui.pages.netease.NeteaseSongRow
+import yos.music.player.ui.pages.netease.PlayAllCard
+import yos.music.player.ui.pages.netease.PlaylistDetailHeader
 import yos.music.player.ui.widgets.basic.Title
 
 /**
- * 底栏「喜爱」Tab 根页：展示酷狗系统「我喜欢」歌单（is_def == 2）的歌曲列表。
+ * 底栏「喜欢」Tab 根页：网易云账号的「我喜欢的音乐」歌单。
  *
- * 数据链：KugouRepository.findMyFavoritePlaylist()（带内存缓存）→ 定位「我喜欢」→
- * 解析封面 → 组装 PlaylistSelection(source=User) → 完整复用 OnlinePlaylistDetail
- * （加载/分页/播放/加删歌）。页面无中间歌单列表，返回键隐藏（Tab 根无需返回）。
- *
- * 登录态用 [KugouAccountState.isLoggedIn] 作 LaunchedEffect key：house 常驻组合，
- * 登录/登出切换时重新解析，避免停在旧的空/错误态。
- *
- * 重新进入本 Tab（或回前台）只会 bump favoritesRevision 触发一次静默对账：
- * 已有 selection 时保留详情页组合与滚动位置，绝不回到整屏 loading。
+ * 之前这里读取酷狗系统歌单，酷狗登录移除后会显示停用提示；现在改为
+ * 网易云 user/playlist → specialType=5 → 歌单曲目，并同步 red-heart id 缓存。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -41,95 +49,125 @@ fun FavoriteSongsPage(
     navController: NavController,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    // 本 Tab 条目在返回栈里的 id + 进出场进度：透传给详情页注册底栏遮罩色
     entryId: String = "",
     scrimTransition: PageScrimTransition? = null
 ) {
-    val context = LocalContext.current
-    val loggedIn = KugouAccountState.isLoggedIn
-    val accountUserid = KugouAccountState.userid
-    val selection = remember(accountUserid) { mutableStateOf<PlaylistSelection?>(null) }
-    val failed = remember("FavoriteSongsPage_failed") { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var playlist by remember { mutableStateOf<NeteasePlaylist?>(null) }
+    var songs by remember { mutableStateOf<List<NeteaseSong>>(emptyList()) }
+    var reload by remember { mutableIntStateOf(0) }
 
-    // 已有内容时的重新进入/对账走静默路径：不清空 selection（清空会卸载
-    // OnlinePlaylistDetail，导致每次点 Tab 闪一次整屏 loading、列表滚动位置归零），
-    // 也不把瞬时失败打成错误态；只有首次加载或登出才切 loading / error 分支。
-    // 歌曲列表本身由 OnlinePlaylistDetail 的 playlistsRevision 静默 revalidate 更新。
-    LaunchedEffect(loggedIn, accountUserid, KugouSyncCoordinator.favoritesRevision.value) {
-        val silent = selection.value != null
-        if (!loggedIn) {
-            selection.value = null
-            failed.value = true
+    LaunchedEffect(
+        NeteaseAccountState.isLoggedIn,
+        NeteaseAccountState.userId,
+        reload,
+        NeteaseRepository.favoritesRevision.value
+    ) {
+        if (!NeteaseAccountState.isLoggedIn) {
+            loading = false
+            playlist = null
+            songs = emptyList()
+            error = "请先登录网易云账号"
             return@LaunchedEffect
         }
-        val fav = runCatching { KugouRepository.findMyFavoritePlaylist() }.getOrNull()
-        if (fav == null) {
-            if (!silent) {
-                selection.value = null
-                failed.value = true
-            }
+        // 红心切换触发的刷新保留当前列表，静默替换数据，避免整页 spinner 闪烁。
+        val silent = songs.isNotEmpty()
+        if (!silent) loading = true
+        error = null
+        val cachedLiked = NeteaseRepository.likedPlaylist
+        val playlistResult = if (cachedLiked == null) {
+            NeteaseRepository.fetchUserPlaylists()
+        } else {
+            null
+        }
+        val liked = cachedLiked ?: playlistResult?.getOrNull()?.firstOrNull { it.liked }
+        if (liked == null) {
+            loading = false
+            playlist = null
+            songs = emptyList()
+            error = playlistResult?.exceptionOrNull()?.message ?: "未找到「我喜欢的音乐」歌单"
             return@LaunchedEffect
         }
-        val listid = fav.listid.ifEmpty { fav.gid }
-        // 封面规则与其他在线歌单一致：最新添加歌曲的封面（用户自定义过封面则沿用服务端 pic）。
-        // 命中缓存零网络；算不出来时保留接口字段，不清空。
-        var cover = PlaylistCoverCache.read(fav).orEmpty()
-        if (cover.isEmpty()) cover = fav.coverUrl.ifEmpty { selection.value?.cover.orEmpty() }
-        if (cover.isEmpty()) {
-            cover = runCatching { PlaylistCoverCache.ensure(fav) }.getOrNull().orEmpty()
+        playlist = liked
+        val songsResult = NeteaseRepository.fetchPlaylistSongs(liked.id)
+        songsResult.onSuccess { list ->
+            songs = list
+            NeteaseRepository.favoriteIds.value = list.map { it.id }.toSet()
+            error = if (list.isEmpty()) "「我喜欢的音乐」暂时没有歌曲" else null
+        }.onFailure { failure ->
+            if (!silent) songs = emptyList()
+            error = failure.message ?: "歌单加载失败"
         }
-        if (cover.isEmpty()) {
-            cover = fav.coverUrl
-        }
-        preloadPlaylistBackdropColor(
-            context = context,
-            source = PlaylistSelection.Source.User.name,
-            playlistId = listid,
-            coverUrl = cover
-        )
-        selection.value = PlaylistSelection(
-            source = PlaylistSelection.Source.User,
-            id = listid,
-            name = fav.name,
-            cover = cover,
-            songCount = fav.songCount,
-            sourceGid = fav.sourceGid.takeIf { it.isNotBlank() },
-            canEditTracks = fav.canEditTracks,
-            ownerUserid = accountUserid
-        )
-        failed.value = false
+        loading = false
     }
 
-    when (val sel = selection.value) {
-        null -> Title(
-            title = stringResource(id = R.string.page_favorites_title),
-            onBack = null
-        ) {
-            item("Status") {
-                OnlineStatusItem(
-                    status = if (failed.value) {
-                        "error:" + stringResource(id = R.string.favorites_not_found)
-                    } else {
-                        "loading"
-                    },
-                    loadingText = stringResource(id = R.string.online_playlists_loading),
-                    emptyText = ""
-                )
-            }
+    fun playAt(index: Int) {
+        if (index !in songs.indices) return
+        val queue = songs.map { NeteaseRepository.toQueueMediaItem(it) }
+        val target = queue[index]
+        scope.launch(Dispatchers.IO) {
+            MediaController.prepare(target, queue, queueTitle = "我喜欢的音乐")
         }
+    }
 
-        // key(id)：歌单身份真变了（如换账号）才重建详情页状态，避免残留上一份列表走静默路径
-        else -> key(accountUserid, sel.id) {
-            OnlinePlaylistDetail(
-                navController = navController,
-                selection = sel,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                showBackButton = false,
-                showFavoriteStar = false,
-                entryId = entryId,
-                scrimTransition = scrimTransition
-            )
+    Title(
+        title = "我喜欢的音乐",
+        onBack = null
+    ) {
+        when {
+            loading -> item("favorite_loading") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            error != null && songs.isEmpty() -> item("favorite_error") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TextButton(onClick = { reload++ }) {
+                        Text(
+                            text = error.orEmpty(),
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                val current = playlist
+                if (current != null) {
+                    item("favorite_header") {
+                        PlaylistDetailHeader(
+                            playlist = current,
+                            songCount = songs.size.takeIf { it > 0 } ?: current.trackCount
+                        )
+                    }
+                }
+                if (songs.isNotEmpty()) {
+                    item("favorite_play_all") {
+                        PlayAllCard(count = songs.size) { playAt(0) }
+                    }
+                    itemsIndexed(
+                        items = songs,
+                        key = { index, song -> "favorite:${song.id}:$index" },
+                        contentType = { _, _ -> "netease_favorite_song" }
+                    ) { index, song ->
+                        NeteaseSongRow(song = song, onClick = { playAt(index) })
+                    }
+                }
+            }
         }
     }
 }
