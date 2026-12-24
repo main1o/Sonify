@@ -17,7 +17,6 @@ import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
-import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -41,6 +40,16 @@ data class NeteaseProfile(
     val userId: String,
     val nickname: String,
     val avatarUrl: String?
+)
+
+/** 网易云用户歌单；[liked] 对应 specialType=5（我喜欢的音乐）。 */
+data class NeteasePlaylist(
+    val id: Long,
+    val name: String,
+    val coverUrl: String?,
+    val trackCount: Int,
+    val liked: Boolean,
+    val creatorName: String? = null
 )
 
 data class NeteaseResolvedUrl(
@@ -357,6 +366,92 @@ object NeteaseRepository {
         }.getOrNull()
     }
 
+    // ---------- 用户歌单 / 我喜欢的音乐 ----------
+
+    /**
+     * 拉取当前网易云账号的歌单列表。specialType=5 即「我喜欢的音乐」，
+     * 其余条目按用户歌单原样展示。
+     */
+    suspend fun fetchUserPlaylists(): Result<List<NeteasePlaylist>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val uid = NeteaseAccountState.userId
+                ?: refreshAccount().getOrNull()?.userId
+                ?: throw IOException("请先登录网易云音乐")
+            val body = getJson(
+                apiUrl(
+                    "/api/user/playlist",
+                    "uid" to uid,
+                    "limit" to "1000",
+                    "offset" to "0",
+                    "includeVideo" to "true"
+                ),
+                withCookie = true
+            )
+            val array = body.optJSONArray("playlist") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNull null
+                val name = item.optString("name").trim().ifEmpty { "未命名歌单" }
+                NeteasePlaylist(
+                    id = id,
+                    name = name,
+                    coverUrl = item.optString("coverImgUrl").trim().ifEmpty { null },
+                    trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
+                    liked = item.optInt("specialType", 0) == 5 || name == "我喜欢的音乐",
+                    creatorName = item.optJSONObject("creator")
+                        ?.optString("nickname")
+                        ?.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+    }
+
+    /** 按 playlist detail 的 trackIds 分批取歌曲详情，兼容搜索接口字段与 v3 的 ar/al/dt 字段。 */
+    suspend fun fetchPlaylistSongs(playlistId: Long): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val detail = getJson(
+                apiUrl(
+                    "/api/v6/playlist/detail",
+                    "id" to playlistId.toString(),
+                    "n" to "100000",
+                    "s" to "8"
+                ),
+                withCookie = true
+            )
+            val playlist = detail.optJSONObject("playlist")
+                ?: throw IOException("网易云歌单详情为空")
+            val trackIds = playlist.optJSONArray("trackIds")
+            if (trackIds != null && trackIds.length() > 0) {
+                val ids = ArrayList<Long>(trackIds.length())
+                for (i in 0 until trackIds.length()) {
+                    val id = trackIds.optJSONObject(i)?.optLong("id", 0L) ?: 0L
+                    if (id > 0L) ids.add(id)
+                }
+                val out = ArrayList<NeteaseSong>(ids.size)
+                for (chunk in ids.chunked(100)) {
+                    val c = chunk.joinToString(prefix = "[", postfix = "]") { id ->
+                        "{\"id\":$id}"
+                    }
+                    val songsBody = getJson(
+                        apiUrl("/api/v3/song/detail", "c" to c),
+                        withCookie = true
+                    )
+                    val songs = songsBody.optJSONArray("songs") ?: JSONArray()
+                    for (i in 0 until songs.length()) {
+                        parseSong(songs.optJSONObject(i))?.let { out.add(it) }
+                    }
+                }
+                return@runCatching out
+            }
+            val tracks = playlist.optJSONArray("tracks") ?: JSONArray()
+            (0 until tracks.length()).mapNotNull { index ->
+                parseSong(tracks.optJSONObject(index))
+            }
+        }
+    }
+
     // ---------- 搜索 ----------
 
     suspend fun searchSongs(
@@ -387,7 +482,7 @@ object NeteaseRepository {
         if (song == null) return null
         val id = song.optLong("id", 0L).takeIf { it > 0L } ?: return null
         val name = song.optString("name").takeIf { it.isNotBlank() } ?: return null
-        val artistsArray = song.optJSONArray("artists")
+        val artistsArray = song.optJSONArray("artists") ?: song.optJSONArray("ar")
         val artists = buildList {
             if (artistsArray != null) {
                 for (i in 0 until artistsArray.length()) {
@@ -396,15 +491,19 @@ object NeteaseRepository {
                 }
             }
         }.joinToString("、").ifBlank { "未知歌手" }
-        val albumObject = song.optJSONObject("album")
+        val albumObject = song.optJSONObject("album") ?: song.optJSONObject("al")
         val album = albumObject?.optString("name").orEmpty().trim().ifBlank { "未知专辑" }
-        val artwork = albumObject?.optString("picUrl").orEmpty().trim().ifEmpty { null }
+        val artwork = albumObject?.optString("picUrl").orEmpty().trim()
+            .ifEmpty { albumObject?.optString("blurPicUrl").orEmpty().trim() }
+            .ifEmpty { null }
+        val duration = song.optLong("duration", 0L).takeIf { it > 0L }
+            ?: song.optLong("dt", 0L)
         return NeteaseSong(
             id = id,
             name = name.trim(),
             artists = artists,
             album = album,
-            durationMs = song.optLong("duration", 0L),
+            durationMs = duration,
             artworkUrl = artwork,
             fee = song.optInt("fee", 0)
         )

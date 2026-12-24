@@ -158,7 +158,7 @@ private fun NeteaseQrLoginSection() {
         uiState = NeteaseQrUiState.WAITING
 
         var attempts = 0
-        while (attempts < 120 && !NeteaseAccountState.isLoggedIn) {
+        while (attempts < 300 && !NeteaseAccountState.isLoggedIn) {
             delay(1500)
             attempts++
             val check = NeteaseRepository.checkQr(key)
