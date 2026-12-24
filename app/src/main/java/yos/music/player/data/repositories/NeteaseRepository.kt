@@ -40,8 +40,11 @@ data class NeteaseSong(
 data class NeteaseProfile(
     val userId: String,
     val nickname: String,
-    val avatarUrl: String?
-)
+    val avatarUrl: String?,
+    val vipType: Int = 0
+) {
+    val isVip: Boolean get() = vipType > 0
+}
 
 /** 网易云用户歌单；[liked] 对应 specialType=5（我喜欢的音乐）。 */
 data class NeteasePlaylist(
@@ -128,6 +131,7 @@ object NeteaseRepository {
     private const val KEY_NICKNAME = "nickname"
     private const val KEY_AVATAR = "avatar_url"
     private const val KEY_QUALITY = "quality"
+    private const val KEY_VIP = "vip"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_ANON = "anonymous_token"
     private const val DEFAULT_UA =
@@ -170,6 +174,20 @@ object NeteaseRepository {
     var likedPlaylist: NeteasePlaylist? = null
         private set
 
+    @Volatile
+    private var requestedPlaylistId: Long? = null
+
+    /** 资料库点击网易云歌单时写入，NeteaseHome 加载列表后自动打开。 */
+    fun requestPlaylist(playlistId: Long) {
+        requestedPlaylistId = playlistId
+    }
+
+    fun consumeRequestedPlaylistId(): Long? = synchronized(lock) {
+        val id = requestedPlaylistId
+        requestedPlaylistId = null
+        id
+    }
+
     private data class EapiResponse(val body: JSONObject, val cookie: String)
 
     fun restoreSession() {
@@ -182,7 +200,8 @@ object NeteaseRepository {
                 loggedIn = loggedIn,
                 userId = mmkv.decodeString(KEY_UID),
                 nickname = mmkv.decodeString(KEY_NICKNAME),
-                avatarUrl = mmkv.decodeString(KEY_AVATAR)
+                avatarUrl = mmkv.decodeString(KEY_AVATAR),
+                isVip = mmkv.decodeBool(KEY_VIP, false)
             )
             restored = true
         }
@@ -319,13 +338,15 @@ object NeteaseRepository {
                 mmkv.encode(KEY_UID, profile.userId)
                 mmkv.encode(KEY_NICKNAME, profile.nickname)
                 mmkv.encode(KEY_AVATAR, profile.avatarUrl.orEmpty())
+                mmkv.encode(KEY_VIP, profile.isVip)
             }
         }
         NeteaseAccountState.apply(
             loggedIn = true,
             userId = profile?.userId ?: NeteaseAccountState.userId,
             nickname = profile?.nickname ?: NeteaseAccountState.nickname,
-            avatarUrl = profile?.avatarUrl ?: NeteaseAccountState.avatarUrl
+            avatarUrl = profile?.avatarUrl ?: NeteaseAccountState.avatarUrl,
+            isVip = profile?.isVip ?: NeteaseAccountState.isVip
         )
     }
 
@@ -340,8 +361,15 @@ object NeteaseRepository {
                     mmkv.encode(KEY_UID, profile.userId)
                     mmkv.encode(KEY_NICKNAME, profile.nickname)
                     mmkv.encode(KEY_AVATAR, profile.avatarUrl.orEmpty())
+                    mmkv.encode(KEY_VIP, profile.isVip)
                 }
-                NeteaseAccountState.apply(true, profile.userId, profile.nickname, profile.avatarUrl)
+                NeteaseAccountState.apply(
+                    true,
+                    profile.userId,
+                    profile.nickname,
+                    profile.avatarUrl,
+                    profile.isVip
+                )
             }
             profile
         }
@@ -358,6 +386,7 @@ object NeteaseRepository {
             mmkv.removeValueForKey(KEY_UID)
             mmkv.removeValueForKey(KEY_NICKNAME)
             mmkv.removeValueForKey(KEY_AVATAR)
+            mmkv.removeValueForKey(KEY_VIP)
         }
         favoriteIds.value = emptySet()
         likedPlaylist = null
@@ -373,10 +402,15 @@ object NeteaseRepository {
             val profile = body.optJSONObject("profile") ?: return@runCatching null
             val userId = profile.optLong("userId", 0L).takeIf { it > 0L }?.toString()
                 ?: return@runCatching null
+            val vipType = maxOf(
+                body.optJSONObject("account")?.optInt("vipType", 0) ?: 0,
+                profile.optInt("vipType", 0)
+            )
             NeteaseProfile(
                 userId = userId,
                 nickname = profile.optString("nickname").takeIf { it.isNotBlank() } ?: "网易云用户",
-                avatarUrl = profile.optString("avatarUrl").takeIf { it.isNotBlank() }
+                avatarUrl = profile.optString("avatarUrl").takeIf { it.isNotBlank() },
+                vipType = vipType
             )
         }.getOrNull()
     }
@@ -588,6 +622,7 @@ object NeteaseRepository {
         requestedLevel: String = currentQuality()
     ): NeteaseResolvedUrl {
         ensureRestored()
+        val isVip = NeteaseAccountState.isVip
         val cleanId = songId.trim().toLongOrNull()
             ?: throw IOException("网易云歌曲 id 无效: $songId")
         var lastMessage = "接口未返回播放地址"
@@ -607,19 +642,25 @@ object NeteaseRepository {
                 continue
             }
             val item = body.optJSONArray("data")?.optJSONObject(0)
-            val url = item?.optString("url").orEmpty().trim()
-            if (item == null || url.isEmpty()) {
+            val url = (item?.opt("url") as? String)?.trim().orEmpty()
+            if (item == null || !url.startsWith("http://") && !url.startsWith("https://")) {
                 lastMessage = body.optString("message").ifBlank { "requested=$level" }
                 continue
             }
             val trialInfo = item.opt("freeTrialInfo")
             val trial = trialInfo != null && trialInfo != JSONObject.NULL &&
                 trialInfo.toString() != "null"
-            return NeteaseResolvedUrl(
+            val resolved = NeteaseResolvedUrl(
                 url = if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url,
                 level = item.optString("level").takeIf { it.isNotBlank() } ?: level,
                 trial = trial
             )
+            if (trial && !isVip) {
+                // 非会员遇到会员试听片段：优先走备用音源拿完整歌曲，失败才退回试听。
+                val fallback = resolveGdFallback(songId)
+                if (fallback != null) return NeteaseResolvedUrl(fallback, "standard", trial = false)
+            }
+            return resolved
         }
         // 对应 SPlayer /api/unblock/netease：官方接口因版权/VIP 拿不到地址时，
         // 用 GD 音乐台按网易云歌曲 id 取备用地址。外发请求不携带用户 Cookie。
@@ -630,19 +671,28 @@ object NeteaseRepository {
         throw IOException("网易云播放地址不可用: $lastMessage")
     }
 
-    private fun resolveGdFallback(songId: String): String? = runCatching {
+    private fun resolveGdFallback(songId: String): String? {
         val url = "https://music-api.gdstudio.xyz/api.php".toHttpUrl().newBuilder()
             .addQueryParameter("types", "url")
             .addQueryParameter("id", songId)
             .build()
-        val body = getJson(url, withCookie = false)
-        val value = body.optString("url").trim()
-        when {
-            value.isEmpty() -> null
-            value.startsWith("http://") -> "https://" + value.removePrefix("http://")
-            else -> value
+        repeat(2) { attempt ->
+            val value = runCatching {
+                val body = getJson(url, withCookie = false)
+                val parsed = (body.opt("url") as? String)?.trim().orEmpty()
+                parsed
+            }.getOrDefault("")
+            if (value.startsWith("http://") || value.startsWith("https://")) {
+                return if (value.startsWith("http://")) {
+                    "https://" + value.removePrefix("http://")
+                } else {
+                    value
+                }
+            }
+            if (attempt == 0) Thread.sleep(250)
         }
-    }.getOrNull()
+        return null
+    }
 
     // ---------- 歌词 ----------
 

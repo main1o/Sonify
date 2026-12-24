@@ -201,6 +201,9 @@ fun NeteaseHome(navController: NavController) {
         playlists.firstOrNull { it.liked }?.id?.let { likedId ->
             NeteaseRepository.refreshFavoriteIds(likedId)
         }
+        NeteaseRepository.consumeRequestedPlaylistId()?.let { requestedId ->
+            playlists.firstOrNull { it.id == requestedId }?.let { openPlaylist(it) }
+        }
     }
 
     BackHandler(enabled = selectedPlaylist != null) {

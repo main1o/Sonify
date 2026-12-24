@@ -25,16 +25,21 @@ object NeteaseAccountState {
     var avatarUrl by mutableStateOf<String?>(null)
         private set
 
+    var isVip by mutableStateOf(false)
+        private set
+
     fun apply(
         loggedIn: Boolean,
         userId: String?,
         nickname: String?,
-        avatarUrl: String?
+        avatarUrl: String?,
+        isVip: Boolean = false
     ) {
         this.isLoggedIn = loggedIn
         this.userId = userId?.takeIf { it.isNotBlank() }
         this.nickname = nickname?.takeIf { it.isNotBlank() }
         this.avatarUrl = avatarUrl?.takeIf { it.isNotBlank() }
+        this.isVip = isVip
     }
 
     fun clear() {
@@ -42,5 +47,6 @@ object NeteaseAccountState {
         userId = null
         nickname = null
         avatarUrl = null
+        isVip = false
     }
 }

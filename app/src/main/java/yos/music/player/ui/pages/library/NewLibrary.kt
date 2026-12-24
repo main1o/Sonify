@@ -88,6 +88,8 @@ import yos.music.player.data.repositories.KugouNewAlbum
 import yos.music.player.data.repositories.KugouPlaylist
 import yos.music.player.data.repositories.KugouProfileRepository
 import yos.music.player.data.repositories.KugouRepository
+import yos.music.player.data.repositories.NeteasePlaylist
+import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.PendingPlaylistStore
 import yos.music.player.ui.UI
 import yos.music.player.ui.navigation.LocalPageGradient
@@ -123,6 +125,11 @@ private sealed interface CollectionEntry {
 
     data class OnlinePlaylistEntry(
         val playlist: KugouPlaylist,
+        override val gridItem: LibraryGridItem,
+    ) : CollectionEntry
+
+    data class NeteasePlaylistEntry(
+        val playlist: NeteasePlaylist,
         override val gridItem: LibraryGridItem,
     ) : CollectionEntry
 
@@ -232,6 +239,7 @@ fun NewLibrary(
     var localRoamSeed by rememberPageData("NewLibrary_local_roam_seed") { 1 }
     var localRoamIndex by rememberPageData("NewLibrary_local_roam_index") { 0 }
     var localScanning by remember { mutableStateOf(false) }
+    var neteasePlaylists by remember { mutableStateOf<List<NeteasePlaylist>>(emptyList()) }
 
     val displayMode = SettingsLibrary.libraryDisplayMode
     val showOnline = displayMode.showsOnline
@@ -311,6 +319,19 @@ fun NewLibrary(
         } else {
             UserPlaylistsObject.reset()
         }
+    }
+
+    LaunchedEffect(
+        showOnline,
+        NeteaseAccountState.isLoggedIn,
+        NeteaseAccountState.userId,
+        NeteaseRepository.favoritesRevision.value
+    ) {
+        if (!showOnline || !NeteaseAccountState.isLoggedIn) {
+            neteasePlaylists = emptyList()
+            return@LaunchedEffect
+        }
+        NeteaseRepository.fetchUserPlaylists().onSuccess { neteasePlaylists = it }
     }
 
     val playlistsRev = KugouSyncCoordinator.playlistsRevision.value
@@ -438,7 +459,28 @@ fun NewLibrary(
     val pinnedRaw = SettingsLibrary.LibraryPinnedIds
     val pinnedSet = remember(pinnedRaw) { parsePinnedSet(pinnedRaw) }
 
-    val onlineCollectionEntries = remember(mergedOnlinePlaylists, collectedAlbums, pinnedSet, context) {
+    val onlineCollectionEntries = remember(
+        mergedOnlinePlaylists,
+        collectedAlbums,
+        neteasePlaylists,
+        pinnedSet,
+        context
+    ) {
+        val neteaseEntries = neteasePlaylists.map { pl ->
+            val key = "netease:${pl.id}"
+            CollectionEntry.NeteasePlaylistEntry(
+                playlist = pl,
+                gridItem = LibraryGridItem(
+                    pinKey = key,
+                    title = if (pl.liked) "♥ ${pl.name}" else pl.name,
+                    subtitle = "${pl.trackCount} 首",
+                    coverData = pl.coverUrl,
+                    isPinned = key in pinnedSet,
+                    canRemove = false,
+                    sharedCoverKey = "netease/${pl.id}"
+                )
+            )
+        }
         val plEntries = mergedOnlinePlaylists.map { pl ->
             val playlistId = onlinePlaylistKey(pl)
             val key = "pl:$playlistId"
@@ -476,7 +518,7 @@ fun NewLibrary(
                 )
             )
         }
-        (plEntries + albEntries).sortedByDescending { it.gridItem.isPinned }
+        (neteaseEntries + plEntries + albEntries).sortedByDescending { it.gridItem.isPinned }
     }
     val onlineGridItems = remember(onlineCollectionEntries) { onlineCollectionEntries.map { it.gridItem } }
     val onlineGridRows = remember(onlineGridItems, gridColumns) { onlineGridItems.chunked(gridColumns) }
@@ -686,6 +728,11 @@ fun NewLibrary(
             else KugouRepository.getAlbumSongs(albumId).getOrDefault(emptyList())
                 .map { KugouRepository.toQueueMediaItem(it) }
         }
+        is CollectionEntry.NeteasePlaylistEntry -> {
+            NeteaseRepository.fetchPlaylistSongs(entry.playlist.id)
+                .getOrDefault(emptyList())
+                .map { NeteaseRepository.toQueueMediaItem(it) }
+        }
         is CollectionEntry.OnlinePlaylistEntry -> {
             val pl = entry.playlist
             val id = onlinePlaylistKey(pl)
@@ -807,6 +854,12 @@ fun NewLibrary(
                     }
                 }
             }
+            is CollectionEntry.NeteasePlaylistEntry -> {
+                NeteaseRepository.requestPlaylist(entry.playlist.id)
+                NavGuard.run {
+                    navController.toUI(UI.Settings.NeteaseHome)
+                }
+            }
             is CollectionEntry.OnlinePlaylistEntry -> {
                 val pl = entry.playlist
                 val playlistId = onlinePlaylistKey(pl)
@@ -859,6 +912,7 @@ fun NewLibrary(
                     }
                 }
             }
+            is CollectionEntry.NeteasePlaylistEntry -> Unit
             is CollectionEntry.OnlinePlaylistEntry -> {
                 val pl = entry.playlist
                 scope.launch {
@@ -1508,7 +1562,7 @@ fun NewLibrary(
                                     LibrarySectionHeader(
                                         title = stringResource(id = R.string.library_collection_title),
                                         showChevron = true,
-                                        onTitleClick = { navController.toUI(UI.OnlinePlaylists) }
+                                        onTitleClick = { navController.toUI(UI.Settings.NeteaseHome) }
                                     )
                                     Spacer(Modifier.height(12.dp))
                                 }

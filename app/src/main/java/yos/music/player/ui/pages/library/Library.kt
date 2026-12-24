@@ -185,23 +185,20 @@ private fun ClassicLibrary(
                             horizontalPadding = 20.dp
                         )
 
-                        // 在线艺人：选择 UI 与本地艺人一致，点击走酷狗歌手详情（artistId 空按名解析）
                         SmallLabelItem(
                             icon = painterResource(id = R.drawable.ic_library_link_icon_artists),
-                            label = stringResource(id = R.string.page_library_artists)
+                            label = "网易云音乐"
                         ) {
-                            navController.toUI(UI.OnlineArtists)
+                            navController.toUI(UI.Settings.NeteaseHome)
                         }
 
                         LibraryDivider()
 
-                        // 我的在线歌单（酷狗 Rust 链路，第二阶段：歌单 → 歌曲 → /song/url → Media3）；
-                        // 在线搜索已迁移至一级 Search Tab
                         SmallLabelItem(
-                            icon = painterResource(id = R.drawable.ic_library_link_icon_album),
-                            label = stringResource(id = R.string.page_library_online_playlists)
+                            icon = painterResource(id = R.drawable.ic_library_link_icon_heart),
+                            label = "我喜欢的音乐"
                         ) {
-                            navController.toUI(UI.OnlinePlaylists)
+                            navController.toUI(UI.Settings.NeteaseHome)
                         }
 
                         LibraryDivider()
@@ -216,16 +213,6 @@ private fun ClassicLibrary(
                             navController.toUI(UI.EverydayRecommendDetail)
                         }
 
-                        LibraryDivider()
-
-                        // 资料库›专辑：酷狗账号下收藏的在线专辑（样式对齐本地专辑网格）。
-                        // 收藏入口在在线专辑详情页操作行右侧的「+」（点后变「✓」）。
-                        SmallLabelItem(
-                            icon = painterResource(id = R.drawable.ic_library_link_icon_album),
-                            label = stringResource(id = R.string.page_library_albums)
-                        ) {
-                            navController.toUI(UI.CollectedAlbums)
-                        }
 
                         if (!BottomBarLayoutStore.isTabVisible(BottomBarTabId.Gallery)) {
                             LibraryDivider()
