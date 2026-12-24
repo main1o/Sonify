@@ -22,6 +22,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.NeteaseAccountState
@@ -160,6 +161,7 @@ object NeteaseRepository {
     private val mmkv: MMKV by lazy { MMKV.mmkvWithID(MMKV_ID) }
     private val lock = Any()
     private val anonymousLock = Any()
+    private val songMetaCache = ConcurrentHashMap<String, Pair<String, String>>()
 
     /** EAPI 登录需要稳定的客户端设备标识；同一安装内复用，避免每次换设备触发风控。 */
     private val deviceId: String by lazy {
@@ -242,7 +244,9 @@ object NeteaseRepository {
 
     fun onlineMediaId(songId: String): String = "netease-online-${songId.trim()}"
 
-    fun toQueueMediaItem(song: NeteaseSong): YosMediaItem = YosMediaItem(
+    fun toQueueMediaItem(song: NeteaseSong): YosMediaItem {
+        songMetaCache[song.id.toString()] = song.name to song.artists
+        return YosMediaItem(
         uri = placeholderUri(song.id.toString()),
         mediaId = onlineMediaId(song.id.toString()),
         mimeType = null,
@@ -270,6 +274,7 @@ object NeteaseRepository {
         modifiedDate = null,
         cdTrackNumber = null
     )
+    }
 
     // ---------- 二维码登录 ----------
 
@@ -703,6 +708,7 @@ object NeteaseRepository {
         )
         val duration = song.optLong("duration", 0L).takeIf { it > 0L }
             ?: song.optLong("dt", 0L)
+        songMetaCache[id.toString()] = name.trim() to artists
         return NeteaseSong(
             id = id,
             name = name.trim(),
@@ -727,7 +733,6 @@ object NeteaseRepository {
         requestedLevel: String = currentQuality()
     ): NeteaseResolvedUrl {
         ensureRestored()
-        val isVip = NeteaseAccountState.isVip
         val cleanId = songId.trim().toLongOrNull()
             ?: throw IOException("网易云歌曲 id 无效: $songId")
         var lastMessage = "接口未返回播放地址"
@@ -760,20 +765,33 @@ object NeteaseRepository {
                 level = item.optString("level").takeIf { it.isNotBlank() } ?: level,
                 trial = trial
             )
-            if (trial && !isVip) {
-                // 非会员遇到会员试听片段：优先走备用音源拿完整歌曲，失败才退回试听。
-                val fallback = resolveGdFallback(songId)
+            if (trial) {
+                // 会员试听片段 / 需要 VIP 的歌曲：优先走备用音源拿完整歌曲，失败才退回试听。
+                val fallback = resolveAlternativeFallback(songId)
                 if (fallback != null) return NeteaseResolvedUrl(fallback, "standard", trial = false)
             }
             return resolved
         }
         // 对应 SPlayer /api/unblock/netease：官方接口因版权/VIP 拿不到地址时，
         // 用 GD 音乐台按网易云歌曲 id 取备用地址。外发请求不携带用户 Cookie。
-        val fallback = resolveGdFallback(songId)
+        val fallback = resolveAlternativeFallback(songId)
         if (fallback != null) {
             return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
         }
         throw IOException("网易云播放地址不可用: $lastMessage")
+    }
+
+    /**
+     * 网易云官方不可用时的备用音源链：
+     * 1) GD 音乐台按网易云 id 取地址；
+     * 2) GD 没有该曲时，按歌名/歌手搜索结果走 Kuwo/Bodian 完整音源。
+     */
+    private fun resolveAlternativeFallback(songId: String): String? {
+        resolveGdFallback(songId)?.let { return it }
+        val meta = songMetaCache[songId] ?: return null
+        return runCatching {
+            ExternalAudioResolver.resolve(meta.first, meta.second)
+        }.getOrNull()
     }
 
     private fun resolveGdFallback(songId: String): String? {

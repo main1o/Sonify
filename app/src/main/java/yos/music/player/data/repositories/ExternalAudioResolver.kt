@@ -36,8 +36,32 @@ object ExternalAudioResolver {
     fun resolve(songName: String, artist: String): String? {
         if (songName.isBlank()) return null
         val musicId = resolveKuwoId(songName, artist) ?: return null
-        return resolveBodianAudio(musicId)
+        // 酷我直连返回的通常是完整歌曲地址，也不再依赖波点广告解锁；
+        // 先走这条，波点只作为第二兜底。
+        return resolveKuwoDirectAudio(musicId) ?: resolveBodianAudio(musicId)
     }
+
+    private fun resolveKuwoDirectAudio(musicId: String): String? = runCatching {
+        val packageName = "kwplayer_ar_5.1.0.0_B_jiakong_vh.apk"
+        val query = "corp=kuwo&source=$packageName&p2p=1&type=convert_url2&sig=0&format=mp3&rid=$musicId"
+        val url = "https://mobi.kuwo.cn/mobi.s".toHttpUrl().newBuilder()
+            .addQueryParameter("f", "kuwo")
+            .addQueryParameter("q", KuwoDes.encryptQuery(query))
+            .build()
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "okhttp/3.10.0")
+            .get().build()
+        val text = client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            response.body?.string().orEmpty()
+        }
+        val raw = Regex("http[^\\s$\"]+").find(text)?.value?.trim().orEmpty()
+        when {
+            raw.startsWith("https://") -> raw
+            raw.startsWith("http://") -> "https://" + raw.removePrefix("http://")
+            else -> null
+        }
+    }.getOrNull()
 
     private fun resolveKuwoId(songName: String, artist: String): String? = runCatching {
         val url = "https://search.kuwo.cn/r.s".toHttpUrl().newBuilder()
