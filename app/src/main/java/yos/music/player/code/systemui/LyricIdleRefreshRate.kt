@@ -435,8 +435,8 @@ internal fun LyricIdleFrameRateScope(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val framedModifier = if (Build.VERSION.SDK_INT >= 35) {
-        val targetHz = touchTracker.capTargetHz
+    val targetHz = touchTracker.capTargetHz
+    val framedModifier = if (Build.VERSION.SDK_INT >= 35 && targetHz > 0f) {
         modifier.preferredFrameRate(targetHz)
     } else {
         modifier

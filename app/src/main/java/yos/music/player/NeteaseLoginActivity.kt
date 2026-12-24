@@ -20,6 +20,7 @@ class NeteaseLoginActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        yos.music.player.code.systemui.GlobalHighRefresh.apply(this)
         val fromStartup = intent.getBooleanExtra(EXTRA_FROM_STARTUP, false)
         if (fromStartup && NeteaseAccountState.isLoggedIn) {
             openMain()
@@ -40,6 +41,11 @@ class NeteaseLoginActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        yos.music.player.code.systemui.GlobalHighRefresh.apply(this)
     }
 
     private fun openMain() {

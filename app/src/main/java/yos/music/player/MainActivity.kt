@@ -202,7 +202,6 @@ import yos.music.player.code.MediaController.mediaControl
 import android.view.MotionEvent
 import yos.music.player.code.hdr.LyricHdrWindowGate
 import yos.music.player.code.systemui.LyricIdleFrameRateScope
-import yos.music.player.code.systemui.LyricIdleRefreshRateWindowGate
 import yos.music.player.code.systemui.StatusBarAutoHideWindowGate
 import yos.music.player.code.systemui.WindowRefreshRateTouchTracker
 import yos.music.player.code.YosPlaybackService
@@ -471,6 +470,7 @@ class MainActivity : BaseActivity() {
             }
         }
         super.onCreate(savedInstanceState)
+        yos.music.player.code.systemui.GlobalHighRefresh.apply(this)
         // 启动即进入网易云登录；已登录才继续构建主界面。
         if (!yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
             startActivity(
@@ -1678,14 +1678,7 @@ class MainActivity : BaseActivity() {
                             rememberSaveable(key = "MainActivity_nowPageNowPlaying") {
                                 mutableStateOf(Album)
                             }
-                        // 歌词页无操作 3 秒自动降 60Hz（设置项默认开启）。与 HDR / 自动隐藏状态栏
-                        // 同范式的 Activity 级窗口属性门禁，触摸按下时在 dispatchTouchEvent 内同步恢复高刷。
-                        LyricIdleRefreshRateWindowGate(
-                            progress = { yosBottomSheetConfig.progress },
-                            currentPage = { nowPageNowPlaying.value },
-                            shellTransitionActive = { dragActive.value || playerMotionJob.value != null },
-                            touchTracker = lyricIdleTouchTracker,
-                        )
+                        // 全局高刷由 Activity 窗口锁最高刷新率；不再启用歌词页无操作降 60Hz。
 
                         // 封面单层接管绘制（唯一封面权威）。
                         //
@@ -3589,6 +3582,7 @@ class MainActivity : BaseActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) yos.music.player.code.systemui.GlobalHighRefresh.apply(this)
         lyricIdleTouchTracker.onWindowFocusChanged(window, hasFocus)
     }
 
@@ -3602,6 +3596,7 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        yos.music.player.code.systemui.GlobalHighRefresh.apply(this)
         if (yos.music.player.ui.onboarding.OnboardingPrefs.pendingHomeReveal) {
             yos.music.player.ui.onboarding.OnboardingPrefs.pendingHomeReveal = false
             hasLeftForOnboarding = false

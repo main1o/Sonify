@@ -672,7 +672,9 @@ object NeteaseRepository {
             ensureRestored()
             val body = getJson(
                 apiUrl(
-                    "/api/search/get",
+                    // cloudsearch 返回 al.picUrl/ar/dt；旧 search/get 只给 album.picId，
+                    // 搜索页因此没有专辑封面。
+                    "/api/cloudsearch/pc",
                     "s" to keyword,
                     "type" to "1",
                     "limit" to limit.toString(),
