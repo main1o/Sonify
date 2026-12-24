@@ -1624,10 +1624,6 @@ object MediaController {
                     mediaControl?.prepare()
                 } else if (OnlineSkipPolicy.shouldEagerPrepareOnLoad(play = false, isOnline = isOnlineTarget)) {
                     mediaControl?.prepare()
-                } else if (isOnlineTarget &&
-                    targetItem.uri?.scheme == KugouRepository.PLACEHOLDER_SCHEME
-                ) {
-                    targetItem.uri?.lastPathSegment?.let { prefetchIdleOnlineQuality(it) }
                 }
             }
 

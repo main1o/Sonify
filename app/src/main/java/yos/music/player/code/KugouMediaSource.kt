@@ -111,6 +111,9 @@ class KugouResolvingDataSource(
             )
             return openNetease(dataSpec, songId, openedAt)
         }
+        if (dataSpec.uri.scheme == KugouRepository.PLACEHOLDER_SCHEME) {
+            throw IOException("酷狗音源已移除，仅保留网易云音源")
+        }
         if (dataSpec.uri.scheme != KugouRepository.PLACEHOLDER_SCHEME) {
             // 本地文件与其它直链：不解析、不进缓存（不把本地文件再抄一份进缓存）
             selectChannel(online = false, preferDirect = false, cacheOnly = false)

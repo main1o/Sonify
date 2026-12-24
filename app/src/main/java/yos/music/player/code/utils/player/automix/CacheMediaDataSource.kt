@@ -32,6 +32,9 @@ private fun httpFactory() = DefaultHttpDataSource.Factory()
     .setReadTimeoutMs(5_000)
 
 internal fun analysisSource(context: Context, uri: Uri): AnalysisSource {
+    if (uri.scheme == KugouRepository.PLACEHOLDER_SCHEME) {
+        throw IllegalStateException("酷狗音源已移除，仅保留网易云音源")
+    }
     if (uri.scheme != KugouRepository.PLACEHOLDER_SCHEME) return AnalysisSource(uri)
     val hash = requireNotNull(uri.lastPathSegment)
     val decision = QualityIntentResolver.resolve(hash, context)

@@ -24,11 +24,13 @@ class KugouQualityResolutionTest {
     fun cleanState() {
         KugouRepository.resetQualityStateForTest()
         KugouRepository.isLoggedInOverrideForTest = { true }
+        KugouRepository.allowLegacyKugouResolutionForTests = true
         PerSongQualityIntent.clearAll()
     }
 
     @After
     fun tearDown() {
+        KugouRepository.allowLegacyKugouResolutionForTests = false
         KugouRepository.resetQualityStateForTest()
     }
 

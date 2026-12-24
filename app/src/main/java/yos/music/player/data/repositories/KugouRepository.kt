@@ -2625,7 +2625,6 @@ object KugouRepository {
                 )
             )
         }
-        queueTrackMeta[hash.lowercase()] = title to artist
         return YosMediaItem(
         uri = placeholderUri(hash),
         mediaId = onlineMediaId(hash),
@@ -2668,8 +2667,6 @@ object KugouRepository {
     )
 
     private val urlCache = ConcurrentHashMap<String, CachedUrl>()
-    private val queueTrackMeta = ConcurrentHashMap<String, Pair<String, String>>()
-    private val externalUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
     /** 缓存写入唯一入口：禁止任何调用点自行构造 [CachedUrl]，防止又漏掉 stamped。 */
     private fun putCached(hash: String, requested: String, resolved: KugouResolvedPlayUrl) {
@@ -2775,6 +2772,8 @@ object KugouRepository {
     /** 测试专用：覆盖登录态检查，避免纯 JVM 单测因未初始化 Android/MMKV 报未登录。 */
     @Volatile
     internal var isLoggedInOverrideForTest: (() -> Boolean)? = null
+    /** 仅旧音质回归测试使用；运行时恒为 false，酷狗音源解析不可用。 */
+    internal var allowLegacyKugouResolutionForTests = false
 
     /** 测试专用：清空音质相关内存态，保证用例之间不互相污染。 */
     internal fun resetQualityStateForTest() {
@@ -2796,7 +2795,6 @@ object KugouRepository {
 
     /** URL 缓存有效期：酷狗 CDN URL 实测可存活数小时，30 分钟 TTL 留足安全余量。 */
     private const val URL_CACHE_TTL_MS = 30 * 60 * 1000L
-    private const val EXTERNAL_URL_TTL_MS = 10 * 60 * 1000L
 
     /** 负缓存有效期：30 秒。历史上是 2 分钟，且用户显式切音质不清它——
      *  于是"刚切过一次失败的 Hi-Res 再点一次"会直接命中负缓存抛错，把用户操作变成跳歌。
@@ -2868,27 +2866,10 @@ object KugouRepository {
         intentSource: IntentSource = IntentSource.WIFI_PREF,
         purpose: PlaybackRequestPurpose = PlaybackRequestPurpose.PLAYBACK
     ): ResolvedPlayUrlResult {
-        val lower = hash.lowercase()
-        // 酷狗登录已从产品中移除：匿名请求会被签名校验拒绝，因此未登录时优先按
-        // 歌名/歌手走外部音源（酷我搜索 + Bodian），失败后再尝试匿名酷狗链路。
-        val loggedIn = isLoggedInOverrideForTest?.invoke() ?: KugouApiService.isLoggedIn()
-        if (!loggedIn) {
-            val now = System.currentTimeMillis()
-            externalUrlCache[lower]?.takeIf { now - it.second < EXTERNAL_URL_TTL_MS }?.let {
-                return ResolvedPlayUrlResult(it.first, fromCache = true)
-            }
-            val meta = queueTrackMeta[lower]
-            val external = meta?.let { (title, artist) ->
-                runCatching { ExternalAudioResolver.resolve(title, artist) }.getOrNull()
-            }
-            if (external != null) {
-                externalUrlCache[lower] = external to now
-                QualityTrace.log(
-                    "RESOLVE", "path" to "external_source", "hash" to lower, "intent" to quality
-                )
-                return ResolvedPlayUrlResult(external, fromCache = false)
-            }
+        if (!allowLegacyKugouResolutionForTests) {
+            throw IOException("酷狗音源已移除，仅保留网易云音源")
         }
+        val lower = hash.lowercase()
         val key = "$lower:$quality"
         urlCache[key]?.takeIf { isFreshUrl(it) }
             ?.let {
