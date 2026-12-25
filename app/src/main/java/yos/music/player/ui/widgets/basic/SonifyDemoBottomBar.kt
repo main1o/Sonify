@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.zIndex
+import io.github.neoruaa.glasmio.core.LocalGlassAppearance
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.BottomNavigationContact
 import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
@@ -80,6 +81,11 @@ fun <T> SonifyDemoBottomBar(
 ) {
     if (items.isEmpty() && trailingItem == null) return
 
+    val baseAppearance = LocalGlassAppearance.current
+    val barAppearance = remember(baseAppearance) {
+        baseAppearance.copy(liquidGlassEnabled = false, reduceTransparency = true)
+    }
+    CompositionLocalProvider(LocalGlassAppearance provides barAppearance) {
     ProvideSonifyNavigationIcons {
         if (trailingItem == null || items.isEmpty()) {
             val singleItems = if (items.isNotEmpty()) items else listOf(trailingItem!!)
@@ -231,6 +237,7 @@ fun <T> SonifyDemoBottomBar(
             }
         }
         }
+    }
     }
 }
 

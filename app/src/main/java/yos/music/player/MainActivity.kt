@@ -2319,8 +2319,10 @@ class MainActivity : BaseActivity() {
 
                                 CompositionLocalProvider(
                                     yos.music.player.ui.launch.LocalLaunchReveal provides launchReveal,
-                                    LocalGlassColors provides navigationGlass,
-                                    LocalGlassContentColor provides if (galleryVisible) Color.White else LocalGlassContentColor.current,
+                                    // 底部导航/迷你条跟随应用主题；画廊只在自己的页面内使用深色玻璃，
+                                    // 防止浅色模式下切到画廊后底栏被 navigationGlass 强制变成深色。
+                                    LocalGlassColors provides themeGlass,
+                                    LocalGlassContentColor provides LocalGlassContentColor.current,
                                 ) {
                                 val hideBottomBarFully = hideAppChrome || hideBottomBarFullyByAnim
                                 val playerBlocksBottomBarTouch by remember {

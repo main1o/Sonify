@@ -60,27 +60,27 @@ fun AppTabsShell(
 ) {
     val homeAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Home) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(0),
         label = "home-house-alpha"
     )
     val libraryAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Library) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(0),
         label = "library-house-alpha"
     )
     val searchAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Search) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(0),
         label = "search-house-alpha"
     )
     val favoritesAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Favorites) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(0),
         label = "favorites-house-alpha"
     )
     val galleryAlphaState = animateFloatAsState(
         targetValue = if (selectedHouse == HouseId.Gallery) 1f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(0),
         label = "gallery-house-alpha"
     )
     if (houseTransitioningState != null) {
