@@ -116,6 +116,10 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         yos.music.player.native.KugouApiService.clearLogin()
         // 网易云登录态使用独立 MMKV；在任何页面组合前恢复，避免首帧读到未初始化的账号状态。
         yos.music.player.data.repositories.NeteaseRepository.restoreSession()
+        // 后台预热 SPlayer 网易云源链的上游令牌；不阻塞首帧，也不影响 VIP 官方链路。
+        appIoScope.launch {
+            runCatching { yos.music.player.data.repositories.NeteaseRepository.warmUpFallbackSource() }
+        }
         // 原生 server 的 dataDir 必须是本应用真实的 filesDir：Rust 侧用它持久化
         // device_info.json（dfid/mid/guid/uuid）。历史上这里没注入、且 KugouApiService
         // 内写死了旧包名 yos.music.player.oss → 该目录不可写 → 设备身份每次进程重启

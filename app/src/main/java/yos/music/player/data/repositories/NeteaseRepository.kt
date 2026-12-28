@@ -22,6 +22,11 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import java.io.IOException
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.NeteaseAccountState
@@ -145,6 +150,13 @@ object NeteaseRepository {
     private const val KEY_VIP = "vip"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_ANON = "anonymous_token"
+    private const val FALLBACK_URL_TTL_MS = 10 * 60 * 1000L
+    private const val FALLBACK_JOIN_TIMEOUT_MS = 12_000L
+    private const val FALLBACK_TOTAL_TIMEOUT_MS = 10_000L
+    private val XINGHAI_HOSTS = listOf(
+        "https://yy.kxwa.top/lx/api/",
+        "https://yy.zddyr.top/lx/api/"
+    )
     private const val DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 14; Sonify) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -157,9 +169,28 @@ object NeteaseRepository {
             .build()
     }
 
+    /** 备用音源的请求必须限时，避免源站挂起时第一次播放等待几十秒。 */
+    private val fallbackClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     private val mmkv: MMKV by lazy { MMKV.mmkvWithID(MMKV_ID) }
     private val lock = Any()
     private val anonymousLock = Any()
+    private val songFeeCache = ConcurrentHashMap<String, Int>()
+    private val fallbackSourceUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val fallbackInFlight = ConcurrentHashMap<String, CompletableFuture<String?>>()
+    private val fallbackExecutor = Executors.newFixedThreadPool(4) { runnable ->
+        Thread(runnable, "netease-source").apply { isDaemon = true }
+    }
+    private val xinghaiTokenCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val xinghaiDeviceId = "sonify-" + SecureRandom().nextInt(0x7fffffff).toString(36)
 
     /** EAPI 登录需要稳定的客户端设备标识；同一安装内复用，避免每次换设备触发风控。 */
     private val deviceId: String by lazy {
@@ -243,6 +274,9 @@ object NeteaseRepository {
     fun onlineMediaId(songId: String): String = "netease-online-${songId.trim()}"
 
     fun toQueueMediaItem(song: NeteaseSong): YosMediaItem {
+        if (song.fee > 0) {
+            songFeeCache.merge(song.id.toString(), song.fee) { old, new -> maxOf(old, new) }
+        }
         return YosMediaItem(
         uri = placeholderUri(song.id.toString()),
         mediaId = onlineMediaId(song.id.toString()),
@@ -546,6 +580,56 @@ object NeteaseRepository {
             }
         }
 
+    /** 在当前网易云账号下创建歌单。 */
+    suspend fun createPlaylist(name: String): Result<NeteasePlaylist> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val clean = name.trim()
+            if (clean.isEmpty()) throw IOException("歌单名称为空")
+            val body = weapiPost(
+                "/api/playlist/create",
+                JSONObject().put("name", clean).put("type", "NORMAL"),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) {
+                throw IOException(body.optString("message").ifBlank { "网易云创建歌单失败: $code" })
+            }
+            val playlist = body.optJSONObject("playlist")
+            val id = body.optLong("id", 0L).takeIf { it > 0L }
+                ?: playlist?.optLong("id", 0L)?.takeIf { it > 0L }
+                ?: throw IOException("网易云创建歌单未返回 id")
+            NeteasePlaylist(
+                id = id,
+                name = playlist?.optString("name")?.trim()?.ifBlank { clean } ?: clean,
+                coverUrl = normalizeArtwork(playlist?.optString("coverImgUrl")),
+                trackCount = playlist?.optInt("trackCount", 0)?.coerceAtLeast(0) ?: 0,
+                liked = false,
+                creatorName = playlist?.optJSONObject("creator")?.optString("nickname")
+            )
+        }
+    }
+
+    /** 向网易云账号歌单添加一首歌。 */
+    suspend fun addSongToPlaylist(playlistId: Long, songId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/playlist/manipulate/tracks",
+                JSONObject()
+                    .put("op", "add")
+                    .put("pid", playlistId)
+                    .put("tracks", songId.toString())
+                    .put("trackIds", JSONArray().put(songId.toString()).toString()),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) {
+                throw IOException(body.optString("message").ifBlank { "网易云添加歌曲失败: $code" })
+            }
+        }
+    }
+
     /** 网易云红心：写入 /api/radio/like 并同步本地状态（失败不改集合）。 */
     suspend fun setSongLike(songId: Long, like: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -707,6 +791,8 @@ object NeteaseRepository {
         )
         val duration = song.optLong("duration", 0L).takeIf { it > 0L }
             ?: song.optLong("dt", 0L)
+        val fee = song.optInt("fee", 0)
+        songFeeCache.merge(id.toString(), fee) { old, new -> maxOf(old, new) }
         return NeteaseSong(
             id = id,
             name = name.trim(),
@@ -714,7 +800,7 @@ object NeteaseRepository {
             album = album,
             durationMs = duration,
             artworkUrl = artwork,
-            fee = song.optInt("fee", 0),
+            fee = fee,
             albumId = albumObject?.optLong("id", 0L)?.takeIf { it > 0L }
         )
     }
@@ -732,13 +818,34 @@ object NeteaseRepository {
         onFallbackSource: (() -> Unit)? = null
     ): NeteaseResolvedUrl {
         ensureRestored()
-        // 账号有 VIP：只使用网易云官方音源，官方拿不到也不回退第三方；
-        // 非 VIP：官方只有试听/无地址时，才走备用音源链。
+        // 账号有 VIP：只使用网易云官方音源，官方拿不到也不回退第三方。
+        // 非 VIP：已知 VIP/付费歌曲直接走 SPlayer 网易云音源，避免先等官方试听/无地址请求；
+        // 免费歌曲仍先试官方，官方拿不到完整地址再走音源。
         val isVip = NeteaseAccountState.isVip
         val cleanId = songId.trim().toLongOrNull()
             ?: throw IOException("网易云歌曲 id 无效: $songId")
+        val fee = songFeeCache[cleanId.toString()] ?: 0
+        // fee=1/4 是明确的 VIP/付费购买；fee=8 经常仍可走官方免费档，
+        // 不能为了加速而把所有 VIP 高音质标记的歌都提前切到源站。
+        val knownVipSong = fee == 1 || fee == 4
+        var fallbackAttempted = false
+
+        if (!isVip && knownVipSong) {
+            val fallback = resolveAlternativeFallback(songId, onFallbackSource, requestedLevel)
+            if (fallback != null) {
+                return NeteaseResolvedUrl(fallback, "standard", trial = false)
+            }
+            fallbackAttempted = true
+        }
+
         var lastMessage = "接口未返回播放地址"
-        for (level in NeteaseQuality.downgradeChain(requestedLevel)) {
+        val levels = if (isVip) {
+            NeteaseQuality.downgradeChain(requestedLevel)
+        } else {
+            // 非 VIP 只试当前档一次，避免会员歌在官方接口上连续等待多个降档。
+            NeteaseQuality.downgradeChain(requestedLevel).take(1)
+        }
+        for (level in levels) {
             val body = try {
                 getJson(
                     apiUrl(
@@ -751,7 +858,6 @@ object NeteaseRepository {
                 )
             } catch (e: IOException) {
                 lastMessage = e.message ?: lastMessage
-                // 非 VIP 只试请求档一次：会员歌再降档反复请求没有意义，直接走音源，减少等待。
                 if (!isVip) break
                 continue
             }
@@ -770,17 +876,16 @@ object NeteaseRepository {
                 level = item.optString("level").takeIf { it.isNotBlank() } ?: level,
                 trial = trial
             )
-            if (trial && !isVip) {
-                // 非 VIP 遇到会员试听片段：走备用音源拿完整歌曲，失败才退回试听。
-                val fallback = resolveAlternativeFallback(songId, onFallbackSource)
+            if (trial && !isVip && !fallbackAttempted) {
+                fallbackAttempted = true
+                val fallback = resolveAlternativeFallback(songId, onFallbackSource, requestedLevel)
                 if (fallback != null) return NeteaseResolvedUrl(fallback, "standard", trial = false)
             }
             return resolved
         }
-        // 对应 SPlayer /api/unblock/netease：官方接口因版权/VIP 拿不到地址时，
-        // 用 GD 音乐台按网易云歌曲 id 取备用地址。外发请求不携带用户 Cookie。
-        if (!isVip) {
-            val fallback = resolveAlternativeFallback(songId, onFallbackSource)
+
+        if (!isVip && !fallbackAttempted) {
+            val fallback = resolveAlternativeFallback(songId, onFallbackSource, requestedLevel)
             if (fallback != null) {
                 return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
             }
@@ -790,14 +895,177 @@ object NeteaseRepository {
 
     /**
      * 非 VIP 唯一备用音源链：SPlayer 的网易云音源（GD 音乐台，按网易云歌曲 id 取地址）。
-     * 不再接酷我/波点，也不使用酷狗音源。
+     * 解析成功的地址在内存缓存 10 分钟，避免同一首歌在整首缓存完成前重复请求源站。
      */
     private fun resolveAlternativeFallback(
         songId: String,
-        onFallbackSource: (() -> Unit)?
+        onFallbackSource: (() -> Unit)?,
+        requestedLevel: String
     ): String? {
-        onFallbackSource?.invoke()
-        return resolveGdFallback(songId)
+        val now = System.currentTimeMillis()
+        fallbackSourceUrlCache[songId]?.takeIf { now - it.second < FALLBACK_URL_TTL_MS }
+            ?.let { return it.first }
+
+        val existing = fallbackInFlight[songId]
+        if (existing != null) {
+            onFallbackSource?.invoke()
+            return runCatching {
+                existing.get(FALLBACK_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }.getOrNull()
+        }
+
+        val future = CompletableFuture<String?>()
+        val prior = fallbackInFlight.putIfAbsent(songId, future)
+        if (prior != null) {
+            onFallbackSource?.invoke()
+            return runCatching {
+                prior.get(FALLBACK_JOIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }.getOrNull()
+        }
+        try {
+            onFallbackSource?.invoke()
+            val url = resolveFallbackProviders(songId, requestedLevel)
+            if (url != null) fallbackSourceUrlCache[songId] = url to now
+            future.complete(url)
+            return url
+        } catch (e: Throwable) {
+            future.complete(null)
+            return null
+        } finally {
+            fallbackInFlight.remove(songId, future)
+        }
+    }
+
+    /**
+     * 只从 lx-music-source 的网易云部分取源：qjqq、星海（只请求 source=netease）
+     * 与原有 GD 网易云源并发，谁先返回完整地址用谁；超时统一截断。
+     */
+    private fun resolveFallbackProviders(songId: String, requestedLevel: String): String? {
+        val completion = ExecutorCompletionService<String?>(fallbackExecutor)
+        val futures = listOf(
+            completion.submit(Callable { resolveXinghaiFallback(songId, requestedLevel) }),
+            completion.submit(Callable { resolveQjqqFallback(songId, requestedLevel) }),
+            completion.submit(Callable { resolveGdFallback(songId) })
+        )
+        val deadline = System.nanoTime() + FALLBACK_TOTAL_TIMEOUT_MS * 1_000_000L
+        var remaining = futures.size
+        var result: String? = null
+        while (remaining > 0) {
+            val waitNs = deadline - System.nanoTime()
+            if (waitNs <= 0L) break
+            val task = completion.poll(waitNs, TimeUnit.NANOSECONDS) ?: break
+            remaining--
+            val value = runCatching { task.get() }.getOrNull()
+            if (!value.isNullOrBlank()) {
+                result = value
+                break
+            }
+        }
+        futures.forEach { it.cancel(true) }
+        return result
+    }
+
+    /** 只预热非 VIP 的明确 VIP/付费歌曲；不展示提示，失败静默。 */
+    fun prefetchFallbackSource(songId: String) {
+        if (NeteaseAccountState.isVip) return
+        val cleanId = songId.trim().toLongOrNull() ?: return
+        val key = cleanId.toString()
+        val fee = songFeeCache[key] ?: 0
+        if (fee != 1 && fee != 4) return
+        val now = System.currentTimeMillis()
+        if (fallbackSourceUrlCache[key]?.takeIf { now - it.second < FALLBACK_URL_TTL_MS } != null) return
+        if (fallbackInFlight.containsKey(key)) return
+        runCatching { resolveAlternativeFallback(key, null, currentQuality()) }
+    }
+
+    /** 应用启动后台预热带星海令牌，缩短第一次走音源时的解析时间。 */
+    fun warmUpFallbackSource() {
+        if (!NeteaseAccountState.isLoggedIn || NeteaseAccountState.isVip) return
+        for (host in XINGHAI_HOSTS) {
+            if (xinghaiToken(host) != null) break
+        }
+    }
+
+    private fun resolveQjqqFallback(songId: String, requestedLevel: String): String? = runCatching {
+        val level = when (requestedLevel) {
+            NeteaseQuality.STANDARD -> "standard"
+            NeteaseQuality.HIGHER, NeteaseQuality.EXHIGH -> "exhigh"
+            NeteaseQuality.LOSSLESS, NeteaseQuality.HIRES -> "lossless"
+            else -> "exhigh"
+        }
+        val form = FormBody.Builder()
+            .add("url", songId)
+            .add("level", level)
+            .add("type", "json")
+            .build()
+        val request = Request.Builder()
+            .url("https://metings.qjqq.cn/Song_V1")
+            .header("User-Agent", DEFAULT_UA)
+            .header("Accept", "application/json")
+            .post(form)
+            .build()
+        val body = fallbackClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            JSONObject(response.body?.string().orEmpty())
+        }
+        val url = body.optJSONObject("data")?.optString("url").orEmpty().ifBlank { body.optString("url") }
+        normalizeArtwork(url)
+    }.getOrNull()
+
+    private fun resolveXinghaiFallback(songId: String, requestedLevel: String): String? = runCatching {
+        val quality = when (requestedLevel) {
+            NeteaseQuality.STANDARD -> "128k"
+            NeteaseQuality.HIGHER, NeteaseQuality.EXHIGH -> "320k"
+            NeteaseQuality.LOSSLESS, NeteaseQuality.HIRES -> "flac"
+            else -> "320k"
+        }
+        for (host in XINGHAI_HOSTS) {
+            val token = xinghaiToken(host) ?: continue
+            val url = xinghaiSourceUrl(host, songId, quality, token)
+            if (!url.isNullOrBlank()) return@runCatching normalizeArtwork(url)
+        }
+        null
+    }.getOrNull()
+
+    private fun xinghaiToken(host: String): String? {
+        val now = System.currentTimeMillis()
+        xinghaiTokenCache[host]?.takeIf { it.second > now }?.let { return it.first }
+        val url = host.toHttpUrl().newBuilder()
+            .addPathSegment("token.php")
+            .addQueryParameter("device_id", xinghaiDeviceId)
+            .build()
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "lx-music")
+            .header("X-Client", "LX-Music-Mobile")
+            .get().build()
+        val body = fallbackClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            JSONObject(response.body?.string().orEmpty())
+        }
+        val data = body.optJSONObject("data") ?: return null
+        val token = data.optString("token").takeIf { it.isNotBlank() } ?: return null
+        val expiresIn = data.optInt("expires_in", 240).coerceAtLeast(60)
+        xinghaiTokenCache[host] = token to (now + maxOf(60, expiresIn - 30) * 1000L)
+        return token
+    }
+
+    private fun xinghaiSourceUrl(host: String, songId: String, quality: String, token: String): String? {
+        val url = host.toHttpUrl().newBuilder()
+            .addQueryParameter("source", "netease")
+            .addQueryParameter("songmid", songId)
+            .addQueryParameter("quality", quality)
+            .build()
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "lx-music")
+            .header("X-Client", "LX-Music-Mobile")
+            .header("X-Token", token)
+            .get().build()
+        val body = fallbackClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            JSONObject(response.body?.string().orEmpty())
+        }
+        if (body.optInt("code", -1) != 200) return null
+        return body.optString("url").takeIf { it.startsWith("http://") || it.startsWith("https://") }
     }
 
     private fun resolveGdFallback(songId: String): String? {
@@ -805,22 +1073,27 @@ object NeteaseRepository {
             .addQueryParameter("types", "url")
             .addQueryParameter("id", songId)
             .build()
-        repeat(2) { attempt ->
-            val value = runCatching {
-                val body = getJson(url, withCookie = false)
-                val parsed = (body.opt("url") as? String)?.trim().orEmpty()
-                parsed
+        var value = ""
+        for (attempt in 0..1) {
+            val startedAt = System.nanoTime()
+            value = runCatching {
+                val body = getJson(url, withCookie = false, httpClient = fallbackClient)
+                (body.opt("url") as? String)?.trim().orEmpty()
             }.getOrDefault("")
-            if (value.startsWith("http://") || value.startsWith("https://")) {
-                return if (value.startsWith("http://")) {
-                    "https://" + value.removePrefix("http://")
-                } else {
-                    value
-                }
+            if (value.startsWith("http://") || value.startsWith("https://")) break
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            // 源站快速返回 503 时可以补一次；已经等满超时的请求不再重试，避免首播翻倍等待。
+            if (attempt == 0 && elapsedMs < 2_500L) {
+                Thread.sleep(200)
+                continue
             }
-            if (attempt == 0) Thread.sleep(250)
+            break
         }
-        return null
+        return when {
+            value.startsWith("https://") -> value
+            value.startsWith("http://") -> "https://" + value.removePrefix("http://")
+            else -> null
+        }
     }
 
     // ---------- 歌词 ----------
@@ -1133,7 +1406,11 @@ object NeteaseRepository {
         }
     }
 
-    private fun getJson(url: HttpUrl, withCookie: Boolean = true): JSONObject {
+    private fun getJson(
+        url: HttpUrl,
+        withCookie: Boolean = true,
+        httpClient: OkHttpClient = client
+    ): JSONObject {
         ensureRestored()
         val request = Request.Builder()
             .url(url)
@@ -1152,7 +1429,7 @@ object NeteaseRepository {
             }
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw IOException("网易云 HTTP ${response.code}: ${text.take(160)}")

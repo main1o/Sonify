@@ -1627,6 +1627,8 @@ object MediaController {
                 }
             }
 
+            prefetchNextNeteaseSources(normalizedList, index)
+
             println("prepare 调用切列表")
 
             // 播放列表切换事件
@@ -1668,6 +1670,33 @@ object MediaController {
                 mediaControl?.fadePlay()
                 currentRawIndex.intValue = index
                 queueOrderVersion.intValue++
+            }
+            prefetchNextNeteaseSources(normalizedList, index)
+        }
+    }
+
+    /**
+     * 播放队列稳定后预热接下来两首网易云 VIP 音源地址。
+     * 只填内存 URL 缓存，不阻塞当前播放；音频完整缓存命中时跳过。
+     */
+    private fun prefetchNextNeteaseSources(items: List<YosMediaItem>, currentIndex: Int) {
+        val ctx = appContext ?: return
+        val ids = items.asSequence().drop(currentIndex + 1)
+            .mapNotNull { item ->
+                val uri = item.uri ?: return@mapNotNull null
+                if (uri.scheme != NeteaseRepository.PLACEHOLDER_SCHEME) return@mapNotNull null
+                uri.lastPathSegment?.takeIf { it.isNotBlank() }
+            }
+            .distinct()
+            .take(2)
+            .toList()
+        if (ids.isEmpty()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            delay(2_500L)
+            for (id in ids) {
+                if (!OnlineAudioCache.isFullyCachedKey(ctx, "netease:$id")) {
+                    runCatching { NeteaseRepository.prefetchFallbackSource(id) }
+                }
             }
         }
     }

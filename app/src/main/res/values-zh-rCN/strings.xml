@@ -1360,4 +1360,6 @@
     <string name="settings_general_haptics_title">震动反馈</string>
     <string name="settings_general_haptics_desc">开启或关闭应用内的点击、长按与滑动震动反馈</string>
     <string name="netease_source_loading">音源加载中…</string>
+    <string name="playlist_create_failed">创建歌单失败</string>
+    <string name="playlist_created_add_failed">歌单已创建，但添加歌曲失败</string>
 </resources>

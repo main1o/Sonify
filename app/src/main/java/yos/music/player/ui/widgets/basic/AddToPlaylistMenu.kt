@@ -87,10 +87,13 @@ import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.objects.BlacklistState
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.MyPlaylistsCache
 import yos.music.player.data.objects.PlaylistCoverCache
 import yos.music.player.data.repositories.FavoriteRepository
 import yos.music.player.data.repositories.KugouPlaylist
+import yos.music.player.data.repositories.NeteasePlaylist
+import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.PendingPlaylistStore
 import yos.music.player.native.KugouApiService
@@ -158,6 +161,16 @@ private data class PlaylistOption(
  *
  * 同时支持在线歌曲（`mediaId = kugou-online-<hash>`）与本地媒体库歌曲（[kugouHash] 为 null）。
  */
+private fun YosMediaItem.neteaseSongId(): Long? {
+    val id = mediaId?.takeIf { it.startsWith("netease-online-") }
+        ?.removePrefix("netease-online-")
+        ?.toLongOrNull()
+    return id ?: uri
+        ?.takeIf { it.scheme == NeteaseRepository.PLACEHOLDER_SCHEME }
+        ?.lastPathSegment
+        ?.toLongOrNull()
+}
+
 @Composable
 fun SongAddToPlaylistButton(
     music: YosMediaItem,
@@ -167,6 +180,11 @@ fun SongAddToPlaylistButton(
 ) {
     val hash = music.kugouHash()
     val isOnline = hash != null
+    val menuAccount = if (music.neteaseSongId() != null) {
+        NeteaseAccountState.userId
+    } else {
+        KugouAccountState.userid
+    }
     val songTitle = music.title ?: defaultTitle
     val songArtist = music.artistsName ?: defaultArtistsName
     val context = LocalContext.current
@@ -198,7 +216,6 @@ fun SongAddToPlaylistButton(
 
     // 仅在菜单存活期间观察账号切换，闲置行零 LaunchedEffect 协程与状态订阅
     if (menuActive) {
-        val menuAccount = KugouAccountState.userid
         if (menuAccount != anchor.openedAccount) {
             LaunchedEffect(menuAccount) {
                 cascading.close()
@@ -222,7 +239,7 @@ fun SongAddToPlaylistButton(
     val triggerGesture = rememberDropdownTriggerGestureState(dragSelect)
     val openMenu: () -> Unit = {
         cascading.close()
-        anchor.openedAccount = KugouAccountState.userid
+        anchor.openedAccount = menuAccount
         anchorBounds = anchor.currentBounds()
         retainedForExit = true
         expanded = true
@@ -612,6 +629,18 @@ fun AddToPlaylistPickerPanel(
     onDismiss: () -> Unit,
     embeddedInCascadingSubmenu: Boolean = false,
 ) {
+    val neteaseSongId = song.neteaseSongId()
+    if (neteaseSongId != null) {
+        NeteaseAddToPlaylistPickerPanel(
+            song = song,
+            neteaseSongId = neteaseSongId,
+            heightCap = heightCap,
+            onBack = onBack,
+            onDismiss = onDismiss,
+            embeddedInCascadingSubmenu = embeddedInCascadingSubmenu,
+        )
+        return
+    }
     val hash = song.kugouHash()
     if (hash == null) {
         LocalAddToPlaylistPickerPanel(
@@ -816,6 +845,261 @@ fun AddToPlaylistPickerPanel(
             dismissEnabled = !adding,
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
+        )
+    }
+}
+
+/**
+ * 网易云歌单选择面板：显示当前网易云账号的歌单，支持新建歌单并自动加入当前歌曲。
+ * 不显示「我喜欢的音乐」，喜欢操作走红心按钮。
+ */
+@Composable
+private fun NeteaseAddToPlaylistPickerPanel(
+    song: YosMediaItem,
+    neteaseSongId: Long,
+    heightCap: Dp,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+    embeddedInCascadingSubmenu: Boolean = false,
+) {
+    val songTitle = song.title ?: defaultTitle
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val accountKey = NeteaseAccountState.userId
+    var playlists by remember(accountKey) { mutableStateOf<List<NeteasePlaylist>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loginRequired by remember { mutableStateOf(false) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    var confirmTarget by remember { mutableStateOf<NeteasePlaylist?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var createError by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(accountKey, retry) {
+        confirmTarget = null
+        loginRequired = false
+        loadFailed = false
+        if (!NeteaseAccountState.isLoggedIn) {
+            playlists = emptyList()
+            loginRequired = true
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = playlists.isEmpty()
+        NeteaseRepository.fetchUserPlaylists()
+            .onSuccess { list ->
+                playlists = list.filterNot { it.liked }
+            }
+            .onFailure {
+                if (playlists.isEmpty()) loadFailed = true
+            }
+        loading = false
+    }
+
+    val pickerRows: @Composable () -> Unit = {
+        when {
+            loading -> PickerStatusRow(R.string.add_to_playlist_loading)
+            loginRequired -> PickerStatusRow(R.string.add_to_playlist_login_required)
+            loadFailed -> LiquidDropdownRow(
+                text = stringResource(R.string.playlist_collect_load_failed),
+                selected = false,
+                onClick = { retry++ },
+                isFirst = true,
+                isLast = true,
+                showSelectedIcon = false
+            )
+            else -> {
+                LiquidDropdownRow(
+                    text = stringResource(R.string.online_playlists_create),
+                    selected = false,
+                    onClick = {
+                        newPlaylistName = ""
+                        createError = null
+                        showCreateDialog = true
+                    },
+                    isFirst = true,
+                    isLast = playlists.isEmpty(),
+                    showSelectedIcon = false,
+                    verticalPadding = SongMenuRowVerticalPadding,
+                    leadingIcon = painterResource(R.drawable.ic_song_menu_plus_circle),
+                )
+                if (playlists.isNotEmpty()) {
+                    MenuDivider()
+                    playlists.forEachIndexed { index, playlist ->
+                        LiquidDropdownRow(
+                            text = playlist.name,
+                            selected = false,
+                            onClick = { confirmTarget = playlist },
+                            isFirst = false,
+                            isLast = index == playlists.lastIndex,
+                            showSelectedIcon = false,
+                            verticalPadding = SongMenuRowVerticalPadding,
+                            marquee = true,
+                            leading = {
+                                Box(Modifier.size(26.dp)) {
+                                    ShadowImageWithCache(
+                                        dataLambda = { playlist.coverUrl },
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        cornerRadius = 4.dp,
+                                        shadowAlpha = 0f,
+                                        imageQuality = ImageQuality.LOW,
+                                    )
+                                }
+                            },
+                            trailing = {
+                                Text(
+                                    text = stringResource(
+                                        R.string.add_to_playlist_song_count,
+                                        playlist.trackCount
+                                    ),
+                                    fontSize = 12.sp,
+                                    lineHeight = 12.sp,
+                                    color = (Color.Black withNight Color.White)
+                                        .copy(alpha = 0.5f),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (embeddedInCascadingSubmenu) {
+        Column(modifier = Modifier.fillMaxWidth()) { pickerRows() }
+    } else {
+        BackHandler(onBack = onBack)
+        Column(
+            modifier = Modifier
+                .width(AddToPlaylistPanelWidth)
+                .heightIn(max = heightCap)
+        ) {
+            PickerHeaderRow(onBack = onBack)
+            val listScrollState = rememberScrollState()
+            val scrolled by remember { derivedStateOf { listScrollState.value > 0 } }
+            val topFade by animateDpAsState(
+                targetValue = if (scrolled) 16.dp else 0.dp,
+                animationSpec = tween(180),
+                label = "neteasePickerTopFade",
+            )
+            Column(
+                modifier = Modifier
+                    .width(AddToPlaylistPanelWidth)
+                    .animateContentSize(AddToPlaylistSizeSpec)
+                    .heightIn(max = (heightCap - AddToPlaylistHeaderHeight).coerceAtLeast(120.dp))
+                    .fadeTopEdge(topFade)
+                    .verticalScroll(listScrollState)
+            ) {
+                pickerRows()
+            }
+        }
+    }
+
+    confirmTarget?.let { target ->
+        SonifyDialog(
+            title = stringResource(R.string.add_to_playlist_menu_entry),
+            onDismissRequest = { if (!adding) confirmTarget = null },
+            message = stringResource(
+                R.string.add_to_playlist_confirm_message,
+                songTitle,
+                target.name
+            ),
+            positiveContent = stringResource(R.string.common_ok),
+            onPositive = {
+                if (adding) return@SonifyDialog
+                adding = true
+                scope.launch {
+                    val result = NeteaseRepository.addSongToPlaylist(target.id, neteaseSongId)
+                    adding = false
+                    confirmTarget = null
+                    result.onSuccess {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.add_to_playlist_success, target.name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onDismiss()
+                    }.onFailure {
+                        Toast.makeText(context, R.string.add_to_playlist_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            negativeContent = stringResource(R.string.common_cancel),
+            onNegative = { if (!adding) confirmTarget = null },
+            positiveEnabled = !adding,
+            negativeEnabled = !adding,
+            dismissEnabled = !adding,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        )
+    }
+
+    if (showCreateDialog) {
+        SonifyDialog(
+            onDismissRequest = { if (!creating) showCreateDialog = false },
+            title = stringResource(R.string.online_playlists_create),
+            content = {
+                Column {
+                    SonifyDialogTextField(
+                        value = newPlaylistName,
+                        onValueChange = {
+                            newPlaylistName = it
+                            if (createError != null) createError = null
+                        },
+                        placeholder = stringResource(R.string.online_playlists_create_hint),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    createError?.let { err ->
+                        Text(
+                            text = err,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            },
+            positiveContent = stringResource(R.string.common_ok),
+            onPositive = {
+                if (creating || newPlaylistName.isBlank()) return@SonifyDialog
+                creating = true
+                scope.launch {
+                    NeteaseRepository.createPlaylist(newPlaylistName.trim()).fold(
+                        onSuccess = { playlist ->
+                            val addResult = NeteaseRepository.addSongToPlaylist(playlist.id, neteaseSongId)
+                            creating = false
+                            showCreateDialog = false
+                            if (addResult.isSuccess) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.add_to_playlist_success, playlist.name),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onDismiss()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    R.string.playlist_created_add_failed,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                retry++
+                            }
+                        },
+                        onFailure = { failure ->
+                            creating = false
+                            createError = failure.message ?: context.getString(R.string.playlist_create_failed)
+                        }
+                    )
+                }
+            },
+            negativeContent = stringResource(R.string.common_cancel),
+            onNegative = { if (!creating) showCreateDialog = false },
+            positiveEnabled = newPlaylistName.isNotBlank() && !creating,
+            closeOnPositive = false
         )
     }
 }

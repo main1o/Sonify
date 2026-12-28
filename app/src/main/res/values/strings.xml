@@ -1361,4 +1361,6 @@
     <string name="settings_general_haptics_title">Haptic feedback</string>
     <string name="settings_general_haptics_desc">Enable or disable in-app vibration for taps, long presses, and gestures</string>
     <string name="netease_source_loading">Loading audio source…</string>
+    <string name="playlist_create_failed">Failed to create playlist</string>
+    <string name="playlist_created_add_failed">Playlist created, but adding the song failed</string>
 </resources>
