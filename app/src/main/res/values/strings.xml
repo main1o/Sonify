@@ -1360,4 +1360,5 @@
     <string name="equalizer_vocal">Vocal</string>
     <string name="settings_general_haptics_title">Haptic feedback</string>
     <string name="settings_general_haptics_desc">Enable or disable in-app vibration for taps, long presses, and gestures</string>
+    <string name="netease_source_loading">Loading audio source…</string>
 </resources>

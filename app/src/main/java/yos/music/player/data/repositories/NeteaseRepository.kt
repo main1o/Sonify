@@ -728,7 +728,8 @@ object NeteaseRepository {
     @Throws(IOException::class)
     fun resolvePlayUrlBlocking(
         songId: String,
-        requestedLevel: String = currentQuality()
+        requestedLevel: String = currentQuality(),
+        onFallbackSource: (() -> Unit)? = null
     ): NeteaseResolvedUrl {
         ensureRestored()
         // 账号有 VIP：只使用网易云官方音源，官方拿不到也不回退第三方；
@@ -750,12 +751,15 @@ object NeteaseRepository {
                 )
             } catch (e: IOException) {
                 lastMessage = e.message ?: lastMessage
+                // 非 VIP 只试请求档一次：会员歌再降档反复请求没有意义，直接走音源，减少等待。
+                if (!isVip) break
                 continue
             }
             val item = body.optJSONArray("data")?.optJSONObject(0)
             val url = (item?.opt("url") as? String)?.trim().orEmpty()
             if (item == null || !url.startsWith("http://") && !url.startsWith("https://")) {
                 lastMessage = body.optString("message").ifBlank { "requested=$level" }
+                if (!isVip) break
                 continue
             }
             val trialInfo = item.opt("freeTrialInfo")
@@ -768,7 +772,7 @@ object NeteaseRepository {
             )
             if (trial && !isVip) {
                 // 非 VIP 遇到会员试听片段：走备用音源拿完整歌曲，失败才退回试听。
-                val fallback = resolveAlternativeFallback(songId)
+                val fallback = resolveAlternativeFallback(songId, onFallbackSource)
                 if (fallback != null) return NeteaseResolvedUrl(fallback, "standard", trial = false)
             }
             return resolved
@@ -776,7 +780,7 @@ object NeteaseRepository {
         // 对应 SPlayer /api/unblock/netease：官方接口因版权/VIP 拿不到地址时，
         // 用 GD 音乐台按网易云歌曲 id 取备用地址。外发请求不携带用户 Cookie。
         if (!isVip) {
-            val fallback = resolveAlternativeFallback(songId)
+            val fallback = resolveAlternativeFallback(songId, onFallbackSource)
             if (fallback != null) {
                 return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
             }
@@ -788,8 +792,13 @@ object NeteaseRepository {
      * 非 VIP 唯一备用音源链：SPlayer 的网易云音源（GD 音乐台，按网易云歌曲 id 取地址）。
      * 不再接酷我/波点，也不使用酷狗音源。
      */
-    private fun resolveAlternativeFallback(songId: String): String? =
-        resolveGdFallback(songId)
+    private fun resolveAlternativeFallback(
+        songId: String,
+        onFallbackSource: (() -> Unit)?
+    ): String? {
+        onFallbackSource?.invoke()
+        return resolveGdFallback(songId)
+    }
 
     private fun resolveGdFallback(songId: String): String? {
         val url = "https://music-api.gdstudio.xyz/api.php".toHttpUrl().newBuilder()

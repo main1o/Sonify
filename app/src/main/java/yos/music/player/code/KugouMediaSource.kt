@@ -150,8 +150,13 @@ class KugouResolvingDataSource(
      * 缓存 key 固定为 `netease:<id>`：同一首歌的签名 URL 轮换后仍能命中已下载字节。
      */
     private fun openNetease(dataSpec: DataSpec, songId: String, openedAt: Long): Long {
+        // 整首已缓存时先零网络播放，走备用音源的 VIP 歌也不用每次都重新解析地址。
+        tryOpenNeteaseFromCacheOnly(dataSpec, songId, openedAt)?.let { return it }
         val resolved = try {
-            NeteaseRepository.resolvePlayUrlBlocking(songId)
+            NeteaseRepository.resolvePlayUrlBlocking(songId) {
+                // 只有非 VIP 真正进入备用音源解析时才提示；官方直接返回完整地址不提示。
+                notifyNeteaseSourceLoading()
+            }
         } catch (e: IOException) {
             YosDiagnostics.log(
                 "OPEN_FAIL", "source" to "netease", "id" to songId,
@@ -183,6 +188,39 @@ class KugouResolvingDataSource(
                 logOpenFail(spec, songId, openedAt, e2)
                 throw e2
             }
+        }
+    }
+
+    private fun notifyNeteaseSourceLoading() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNeteaseSourceLoadingToastAt < NETEASE_LOADING_TOAST_INTERVAL_MS) return
+        lastNeteaseSourceLoadingToastAt = now
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.netease_source_loading),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    /** 网易云整首缓存零网络通道；缺少缓存或缓存损坏时返回 null，由调用方重新解析。 */
+    private fun tryOpenNeteaseFromCacheOnly(dataSpec: DataSpec, songId: String, openedAt: Long): Long? {
+        cacheOnlyUpstream ?: return null
+        val cacheKey = "netease:$songId"
+        if (!OnlineAudioCache.isFullyCachedKey(appContext, cacheKey)) return null
+        val spec = dataSpec.buildUpon()
+            .setUri(CACHE_ONLY_URI)
+            .setKey(cacheKey)
+            .build()
+        resetChannel()
+        selectChannel(online = true, preferDirect = false, cacheOnly = true)
+        return try {
+            openedStep(spec, songId, openedAt)
+        } catch (e: IOException) {
+            runCatching { active.close() }
+            resetChannel()
+            null
         }
     }
 
@@ -516,6 +554,10 @@ class KugouResolvingDataSource(
 
     companion object {
         private const val DOWNGRADE_TOAST_INTERVAL_MS = 10 * 60 * 1000L
+        private const val NETEASE_LOADING_TOAST_INTERVAL_MS = 3_000L
+
+        @Volatile
+        private var lastNeteaseSourceLoadingToastAt = 0L
 
         /** open 总耗时超过此阈值就记一条：后台限流下解析/连 CDN 常呈 10s+ 长尾。 */
         private const val OPEN_SLOW_MS = 3_000L
@@ -764,6 +806,15 @@ object OnlineAudioCache {
      *   CacheDataSource 首次下载时从响应头写入）与"[0, total) 全部命中"。总长未知时
      *   一律算不完整——"不知道"当作"已缓存"会让零网络通道在数据不全时打开，白等一次失败。
      */
+    /** 判断任意缓存键是否已经有完整曲目；网易云使用独立 key，不复用 Kugou 档位 key。 */
+    fun isFullyCachedKey(context: Context, cacheKey: String): Boolean {
+        val cache = get(context) ?: return false
+        return runCatching {
+            val total = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            total > 0L && cache.isCached(cacheKey, 0L, total)
+        }.getOrDefault(false)
+    }
+
     fun cacheFactsOf(context: Context, hash: String): CacheFacts {
         val cache = get(context) ?: return CacheFacts.EMPTY
         return runCatching {

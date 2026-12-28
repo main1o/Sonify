@@ -53,25 +53,25 @@ jobs:
             echo "Signing secret not configured; using default debug signing."
           fi
 
-      - name: Run unit tests and build debug APK
+      - name: Run unit tests and build release APK
         env:
           SONIFY_KEYSTORE_FILE: ${{ github.workspace }}/signing/sonify-release.jks
           SONIFY_KEYSTORE_PASSWORD: ${{ secrets.SONIFY_KEYSTORE_PASSWORD }}
           SONIFY_KEY_ALIAS: ${{ secrets.SONIFY_KEY_ALIAS }}
           SONIFY_KEY_PASSWORD: ${{ secrets.SONIFY_KEY_PASSWORD }}
           SONIFY_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
 
       - name: Verify APK signer
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK"
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: sonify-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: sonify-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
       - name: Upload unit test report
@@ -88,7 +88,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SONIFY_BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           cp "$APK" Sonify-latest.apk
           BASE_VERSION=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d= -f2)
           NOTES="Automated build from ${GITHUB_SHA::7}. Version ${BASE_VERSION}.${SONIFY_BUILD_NUMBER}. Unit tests passed. Signed with the fixed Sonify key."

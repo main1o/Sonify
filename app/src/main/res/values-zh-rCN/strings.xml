@@ -1359,4 +1359,5 @@
     <string name="equalizer_vocal">人声突出</string>
     <string name="settings_general_haptics_title">震动反馈</string>
     <string name="settings_general_haptics_desc">开启或关闭应用内的点击、长按与滑动震动反馈</string>
+    <string name="netease_source_loading">音源加载中…</string>
 </resources>
