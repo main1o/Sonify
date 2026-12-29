@@ -422,6 +422,7 @@ object NeteaseRepository {
             avatarUrl = profile?.avatarUrl ?: NeteaseAccountState.avatarUrl,
             isVip = profile?.isVip ?: NeteaseAccountState.isVip
         )
+        yos.music.player.data.objects.DiscoveryObject.onAuthChanged()
     }
 
     /** 用本地 Cookie 刷新账号资料；失败保留当前登录态，避免瞬时网络错误退出账号。 */
@@ -466,6 +467,7 @@ object NeteaseRepository {
         likedPlaylist = null
         favoritesRevision.value++
         NeteaseAccountState.clear()
+        yos.music.player.data.objects.DiscoveryObject.onAuthChanged()
     }
 
     private fun fetchProfile(): NeteaseProfile? {
@@ -754,6 +756,31 @@ object NeteaseRepository {
                 val song = parseSong(item.optJSONObject("song")) ?: return@mapNotNull null
                 val picUrl = normalizeArtwork(item.opt("picUrl") as? String)
                 if (picUrl == null) song else song.copy(artworkUrl = song.artworkUrl ?: picUrl)
+            }
+        }
+    }
+
+    /** 当前登录网易云账号的每日推荐；未登录由调用方决定是否使用通用兜底。 */
+    suspend fun fetchDailyRecommendedSongs(): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            if (!NeteaseAccountState.isLoggedIn) throw IOException("请先登录网易云账号")
+            val body = weapiPost(
+                "/api/v3/discovery/recommend/songs",
+                JSONObject(),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) {
+                throw IOException(body.optString("message").ifBlank { "网易云每日推荐失败: $code" })
+            }
+            val data = body.optJSONObject("data")
+            val array = data?.optJSONArray("dailySongs")
+                ?: data?.optJSONArray("songs")
+                ?: body.optJSONArray("dailySongs")
+                ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseSong(array.optJSONObject(index))
             }
         }
     }

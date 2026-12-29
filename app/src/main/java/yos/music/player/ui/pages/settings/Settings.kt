@@ -103,7 +103,7 @@ fun Settings(navController: NavController) =
                             DefaultItem(
                                 title = "网易云账号",
                                 desc = if (NeteaseAccountState.isLoggedIn) {
-                                    "已登录 · ${NeteaseAccountState.nickname ?: "网易云用户"}"
+                                    "已登录 · ${NeteaseAccountState.displayName}"
                                 } else {
                                     "扫码登录网易云音乐"
                                 },

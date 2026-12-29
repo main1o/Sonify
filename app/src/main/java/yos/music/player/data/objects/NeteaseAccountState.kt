@@ -28,6 +28,10 @@ object NeteaseAccountState {
     var isVip by mutableStateOf(false)
         private set
 
+    /** 账户展示名：VIP 账号在昵称后追加 VIP 标识。 */
+    val displayName: String
+        get() = (nickname ?: "网易云用户") + if (isVip) " VIP" else ""
+
     fun apply(
         loggedIn: Boolean,
         userId: String?,

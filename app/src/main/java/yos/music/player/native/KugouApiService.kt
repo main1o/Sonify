@@ -177,7 +177,7 @@ class KugouApiService private constructor() {
             OnlineSkipState.onAccountChanged()
             // 换账号/退出登录：上一次拦截的上下文（说明框、胶囊）一并作废
             yos.music.player.data.objects.PlaybackBlockState.clear()
-            yos.music.player.data.objects.DiscoveryObject.onAuthChanged(snapshot.version)
+            yos.music.player.data.objects.DiscoveryObject.onAuthChanged()
             YosDiagnostics.log("AUTH_APPLY", "version" to snapshot.version,
                 "loggedIn" to snapshot.isLoggedIn, "hasVipToken" to snapshot.hasVipToken)
             Log.d(TAG, "Auth generation committed: version=${snapshot.version}")

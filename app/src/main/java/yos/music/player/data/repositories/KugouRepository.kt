@@ -2083,8 +2083,15 @@ object KugouRepository {
      * GET /recommend/songs → data.song_list[]（KMR 歌曲字段族，结构不定走通用解析）。
      * userid 经 authHeader() cookie 带入；未登录 Rust 侧回退 userid=0 的通用推荐。
      */
-    suspend fun getEverydayRecommendSongs(): Result<List<KugouNewSong>> =
-        NeteaseRepository.fetchNewSongs(30).map { list -> list.map { it.toKugouNewSong() } }
+    suspend fun getEverydayRecommendSongs(): Result<List<KugouNewSong>> = withContext(Dispatchers.IO) {
+        val result = if (yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
+            NeteaseRepository.fetchDailyRecommendedSongs()
+        } else {
+            // 未登录仍展示通用新歌，不把每日推荐卡片留空。
+            NeteaseRepository.fetchNewSongs(30)
+        }
+        result.map { list -> list.map { it.toKugouNewSong() } }
+    }
 
     /**
      * 私人FM 歌曲列表（Discovery「私人电台」；对齐 Dart getPersonalFm）。

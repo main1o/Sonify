@@ -481,7 +481,7 @@ private fun NeteaseAccountHeader(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = if (NeteaseAccountState.isLoggedIn) {
-                        "已登录：${NeteaseAccountState.nickname ?: "网易云用户"}"
+                        "已登录：${NeteaseAccountState.displayName}"
                     } else {
                         "未登录 · 非会员歌曲仍可播放"
                     },

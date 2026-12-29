@@ -14,7 +14,6 @@ import yos.music.player.data.repositories.KugouNewSong
 import yos.music.player.data.repositories.KugouRank
 import yos.music.player.data.repositories.KugouRecommendPlaylist
 import yos.music.player.data.repositories.KugouRepository
-import yos.music.player.native.KugouApiService
 
 internal enum class DiscoverySection(val authSensitive: Boolean = false) {
     VipRecommend,
@@ -203,6 +202,10 @@ object DiscoveryObject {
     private val sectionGenerations = LongArray(DiscoverySection.entries.size)
     private val refreshPolicy = DiscoveryRefreshPolicy()
 
+    private fun neteaseAuthVersion(): Long = NeteaseAccountState.userId?.let {
+        it.toLongOrNull() ?: it.hashCode().toLong()
+    } ?: 0L
+
     private fun currentDayKey(): Int {
         val cal = Calendar.getInstance()
         return cal.get(Calendar.YEAR) * 10_000 +
@@ -230,7 +233,7 @@ object DiscoveryObject {
     /** 冷启动 / 回到主页时的刷新入口：按板块独立判定是否需要拉取，失败/未就绪板块不进 60s 冷却。 */
     fun ensureFresh(minIntervalMs: Long = 60_000L) {
         val nowMs = System.currentTimeMillis()
-        val authVersion = KugouApiService.authVersion()
+        val authVersion = neteaseAuthVersion()
         val dayKey = currentDayKey()
         for (entry in entries) {
             if (refreshPolicy.shouldRefresh(
@@ -249,7 +252,7 @@ object DiscoveryObject {
     }
 
     /** 登录/切换账号/退出登录时调用：作废旧账号的每日推荐并立即按新账号重拉。 */
-    fun onAuthChanged(newAuthVersion: Long = KugouApiService.authVersion()) {
+    fun onAuthChanged(newAuthVersion: Long = neteaseAuthVersion()) {
         if (!refreshPolicy.onAuthChanged(newAuthVersion)) return
         everydayRecommendSongs.value = emptyList()
         everydayRecommendSongsStatus.value = "loading"
@@ -259,7 +262,7 @@ object DiscoveryObject {
     /** 详情页直连拉取成功时回填首页/资料库状态，避免首页仍停在失败/空态。 */
     fun syncEverydayRecommendFromDetail(songs: List<KugouNewSong>) {
         if (songs.isEmpty()) return
-        val authVersion = KugouApiService.authVersion()
+        val authVersion = neteaseAuthVersion()
         everydayRecommendSongs.value = songs
         everydayRecommendSongsStatus.value = "ok"
         refreshPolicy.markOutcome(
@@ -275,7 +278,7 @@ object DiscoveryObject {
     /** 精选歌单详情页首屏拉取或下拉刷新成功时回填首页第 1 页状态。 */
     fun syncRecommendPlaylistsFromDetail(playlists: List<KugouRecommendPlaylist>) {
         if (playlists.isEmpty()) return
-        val authVersion = KugouApiService.authVersion()
+        val authVersion = neteaseAuthVersion()
         recommendPlaylists.value = playlists
         recommendPlaylistsStatus.value = "ok"
         refreshPolicy.markOutcome(
@@ -306,18 +309,18 @@ object DiscoveryObject {
     ) {
         statusState.value = "loading"
         launch(section, forceRestart = forceRestart) { gen ->
-            val requestAuthVersion = KugouApiService.authVersion()
+            val requestAuthVersion = neteaseAuthVersion()
             fetcher()
                 .onSuccess { list ->
                     if (!isCurrentGeneration(section, gen)) return@onSuccess
-                    if (section.authSensitive && KugouApiService.authVersion() != requestAuthVersion) return@onSuccess
+                    if (section.authSensitive && neteaseAuthVersion() != requestAuthVersion) return@onSuccess
                     state.value = list
                     statusState.value = if (list.isEmpty()) "empty" else "ok"
                     refreshPolicy.markOutcome(section, list.isNotEmpty(), true, requestAuthVersion, System.currentTimeMillis(), currentDayKey())
                 }
                 .onFailure { e ->
                     if (!isCurrentGeneration(section, gen)) return@onFailure
-                    if (section.authSensitive && KugouApiService.authVersion() != requestAuthVersion) return@onFailure
+                    if (section.authSensitive && neteaseAuthVersion() != requestAuthVersion) return@onFailure
                     statusState.value = "error:${e.message}"
                     refreshPolicy.markOutcome(section, state.value.isNotEmpty(), false, requestAuthVersion, System.currentTimeMillis(), currentDayKey())
                 }
@@ -337,7 +340,7 @@ object DiscoveryObject {
                 existing.cancel()
             }
             val gen = ++sectionGenerations[section.ordinal]
-            val authVersion = KugouApiService.authVersion()
+            val authVersion = neteaseAuthVersion()
             refreshPolicy.markAttempt(section, authVersion, System.currentTimeMillis())
             lateinit var started: Job
             started = scope.launch {

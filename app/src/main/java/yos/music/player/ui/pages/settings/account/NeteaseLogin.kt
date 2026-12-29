@@ -92,7 +92,7 @@ fun NeteaseLoginContent(
                         ListHeader(content = "网易云账号")
                         RoundColumn {
                             DefaultItem(
-                                title = NeteaseAccountState.nickname ?: "网易云用户",
+                                title = NeteaseAccountState.displayName,
                                 desc = NeteaseAccountState.userId?.let { "UID $it" } ?: "已登录",
                                 onClick = onOpenHome
                             )
