@@ -74,7 +74,6 @@
     <string name="page_discovery_title">新着</string>
     <string name="page_search_title">検索</string>
     <string name="page_favorites_title">お気に入り</string>
-    <string name="favorites_not_found">「好きな曲」が見つかりません。先にKugouアカウントへログインしてください。</string>
     <string name="search_type_song">曲</string>
     <string name="search_type_artist">アーティスト</string>
     <string name="search_type_album">アルバム</string>

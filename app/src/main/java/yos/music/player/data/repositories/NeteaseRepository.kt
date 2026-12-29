@@ -43,6 +43,9 @@ data class NeteaseSong(
     val albumId: Long? = null
 )
 
+/** 官方与网易云音源都没有可用地址（通常是版权/地区/下架），不等同于网络故障。 */
+class NeteaseSongUnavailableException(message: String) : IOException(message)
+
 data class NeteaseProfile(
     val userId: String,
     val nickname: String,
@@ -59,7 +62,31 @@ data class NeteasePlaylist(
     val coverUrl: String?,
     val trackCount: Int,
     val liked: Boolean,
-    val creatorName: String? = null
+    val creatorName: String? = null,
+    val subscribed: Boolean = false
+)
+
+/** 网易云歌手搜索结果 / 详情。 */
+data class NeteaseArtist(
+    val id: Long,
+    val name: String,
+    val avatarUrl: String?,
+    val intro: String? = null,
+    val songCount: Int = 0,
+    val albumCount: Int = 0,
+    val followed: Boolean = false
+)
+
+/** 网易云专辑搜索结果 / 详情。 */
+data class NeteaseAlbum(
+    val id: Long,
+    val name: String,
+    val artistId: Long? = null,
+    val artistName: String = "",
+    val coverUrl: String? = null,
+    val songCount: Int = 0,
+    val publishTime: Long? = null,
+    val intro: String? = null
 )
 
 /** 网易云榜单；id 可直接作为歌单 id 拉取完整曲目。 */
@@ -495,9 +522,9 @@ object NeteaseRepository {
                     coverUrl = normalizeArtwork(item.optString("coverImgUrl")),
                     trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
                     liked = item.optInt("specialType", 0) == 5 || name == "我喜欢的音乐",
-                    creatorName = item.optJSONObject("creator")
-                        ?.optString("nickname")
-                        ?.takeIf { it.isNotBlank() }
+                    creatorName = item.optJSONObject("creator")?.optString("nickname")
+                        ?.takeIf { it.isNotBlank() },
+                    subscribed = item.optBoolean("subscribed", false)
                 )
             }
             likedPlaylist = list.firstOrNull { it.liked }
@@ -742,7 +769,7 @@ object NeteaseRepository {
         }
     }
 
-    // ---------- 搜索 ----------
+    // ---------- 搜索：歌曲 / 歌手 / 专辑 / 歌单 ----------
 
     suspend fun searchSongs(
         keyword: String,
@@ -768,6 +795,345 @@ object NeteaseRepository {
                 parseSong(songs.optJSONObject(index))
             }
         }
+    }
+
+    suspend fun searchArtists(
+        keyword: String,
+        limit: Int = 30,
+        offset: Int = 0
+    ): Result<List<NeteaseArtist>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(
+                apiUrl(
+                    "/api/cloudsearch/pc",
+                    "s" to keyword,
+                    "type" to "100",
+                    "limit" to limit.toString(),
+                    "offset" to offset.toString()
+                ),
+                withCookie = true
+            )
+            val array = body.optJSONObject("result")?.optJSONArray("artists") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseNeteaseArtist(array.optJSONObject(index))
+            }
+        }
+    }
+
+    suspend fun searchAlbums(
+        keyword: String,
+        limit: Int = 30,
+        offset: Int = 0
+    ): Result<List<NeteaseAlbum>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(
+                apiUrl(
+                    "/api/cloudsearch/pc",
+                    "s" to keyword,
+                    "type" to "10",
+                    "limit" to limit.toString(),
+                    "offset" to offset.toString()
+                ),
+                withCookie = true
+            )
+            val array = body.optJSONObject("result")?.optJSONArray("albums") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseNeteaseAlbum(array.optJSONObject(index))
+            }
+        }
+    }
+
+    suspend fun searchPlaylists(
+        keyword: String,
+        limit: Int = 30,
+        offset: Int = 0
+    ): Result<List<NeteasePlaylist>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = getJson(
+                apiUrl(
+                    "/api/cloudsearch/pc",
+                    "s" to keyword,
+                    "type" to "1000",
+                    "limit" to limit.toString(),
+                    "offset" to offset.toString()
+                ),
+                withCookie = true
+            )
+            val array = body.optJSONObject("result")?.optJSONArray("playlists") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return@mapNotNull null
+                NeteasePlaylist(
+                    id = id,
+                    name = item.optString("name").trim().ifEmpty { "未命名歌单" },
+                    coverUrl = normalizeArtwork(item.optString("coverImgUrl")),
+                    trackCount = item.optInt("trackCount", 0).coerceAtLeast(0),
+                    liked = item.optInt("specialType", 0) == 5,
+                    creatorName = item.optJSONObject("creator")?.optString("nickname")
+                )
+            }
+        }
+    }
+
+    suspend fun fetchArtistDetail(artistId: Long): Result<NeteaseArtist> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/v1/artist/$artistId",
+                JSONObject(),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云歌手详情失败: $code" })
+            val artist = body.optJSONObject("artist") ?: throw IOException("网易云歌手详情为空")
+            parseNeteaseArtistDetail(artist, body, artistId)
+        }
+    }
+
+    suspend fun fetchArtistSongs(
+        artistId: Long,
+        limit: Int = 30,
+        offset: Int = 0,
+        order: String = "hot"
+    ): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/v1/artist/songs",
+                JSONObject()
+                    .put("id", artistId)
+                    .put("private_cloud", "true")
+                    .put("work_type", 1)
+                    .put("order", order.ifBlank { "hot" })
+                    .put("offset", offset)
+                    .put("limit", limit),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云歌手歌曲失败: $code" })
+            val array = body.optJSONArray("songs") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseSong(array.optJSONObject(index))
+            }
+        }
+    }
+
+    suspend fun fetchArtistAlbums(
+        artistId: Long,
+        limit: Int = 30,
+        offset: Int = 0
+    ): Result<List<NeteaseAlbum>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/artist/albums/$artistId",
+                JSONObject()
+                    .put("limit", limit)
+                    .put("offset", offset)
+                    .put("total", true),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云歌手专辑失败: $code" })
+            val array = body.optJSONArray("hotAlbums") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseNeteaseAlbum(array.optJSONObject(index))
+            }
+        }
+    }
+
+    suspend fun setArtistFollow(artistId: Long, follow: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val data = JSONObject()
+                .put("artistId", artistId)
+                .put("artistIds", JSONArray().put(artistId).toString())
+            val path = if (follow) "/api/artist/sub" else "/api/artist/unsub"
+            var body = weapiPost(path, data, includeUserCookie = true).body
+            var code = body.optInt("code", -1)
+            if (code != 200) {
+                // 部分网络环境会拦截 WEAPI 的关注接口；EAPI 使用同一账号会话再尝试一次。
+                body = eapiPost(path, data, includeUserCookie = true).body
+                code = body.optInt("code", -1)
+            }
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云歌手关注失败: $code" })
+        }
+    }
+
+    suspend fun fetchFollowedArtists(limit: Int = 1000, offset: Int = 0): Result<List<NeteaseArtist>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureRestored()
+                val body = weapiPost(
+                    "/api/artist/sublist",
+                    JSONObject()
+                        .put("limit", limit)
+                        .put("offset", offset)
+                        .put("total", true),
+                    includeUserCookie = true
+                ).body
+                val code = body.optInt("code", -1)
+                if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云关注歌手列表失败: $code" })
+                val array = body.optJSONArray("data")
+                    ?: body.optJSONArray("artists")
+                    ?: body.optJSONObject("data")?.optJSONArray("artists")
+                    ?: JSONArray()
+                (0 until array.length()).mapNotNull { index ->
+                    parseNeteaseArtist(array.optJSONObject(index))
+                }
+            }
+        }
+
+    suspend fun setAlbumCollect(albumId: Long, collect: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                if (collect) "/api/album/sub" else "/api/album/unsub",
+                JSONObject().put("id", albumId),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云专辑收藏失败: $code" })
+        }
+    }
+
+    suspend fun fetchCollectedAlbums(limit: Int = 1000, offset: Int = 0): Result<List<NeteaseAlbum>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureRestored()
+                val body = weapiPost(
+                    "/api/album/sublist",
+                    JSONObject()
+                        .put("limit", limit)
+                        .put("offset", offset)
+                        .put("total", true),
+                    includeUserCookie = true
+                ).body
+                val code = body.optInt("code", -1)
+                if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云收藏专辑列表失败: $code" })
+                val array = body.optJSONArray("data")
+                    ?: body.optJSONArray("albums")
+                    ?: body.optJSONObject("data")?.optJSONArray("albums")
+                    ?: JSONArray()
+                (0 until array.length()).mapNotNull { index ->
+                    parseNeteaseAlbum(array.optJSONObject(index))
+                }
+            }
+        }
+
+    suspend fun setPlaylistSubscribe(playlistId: Long, subscribe: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureRestored()
+                val body = weapiPost(
+                    if (subscribe) "/api/playlist/subscribe" else "/api/playlist/unsubscribe",
+                    JSONObject().put("id", playlistId),
+                    includeUserCookie = true
+                ).body
+                val code = body.optInt("code", -1)
+                if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云歌单收藏失败: $code" })
+            }
+        }
+
+    suspend fun fetchAlbumDetail(albumId: Long): Result<NeteaseAlbum> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/v1/album/$albumId",
+                JSONObject(),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云专辑详情失败: $code" })
+            val album = body.optJSONObject("album") ?: throw IOException("网易云专辑详情为空")
+            parseNeteaseAlbum(album, albumId) ?: throw IOException("网易云专辑详情为空")
+        }
+    }
+
+    suspend fun fetchAlbumSongs(albumId: Long): Result<List<NeteaseSong>> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureRestored()
+            val body = weapiPost(
+                "/api/v1/album/$albumId",
+                JSONObject(),
+                includeUserCookie = true
+            ).body
+            val code = body.optInt("code", -1)
+            if (code != 200) throw IOException(body.optString("message").ifBlank { "网易云专辑歌曲失败: $code" })
+            val array = body.optJSONArray("songs") ?: JSONArray()
+            (0 until array.length()).mapNotNull { index ->
+                parseSong(array.optJSONObject(index))
+            }
+        }
+    }
+
+    private fun parseNeteaseArtist(item: JSONObject?): NeteaseArtist? {
+        item ?: return null
+        val id = item.optLong("id", 0L).takeIf { it > 0L } ?: return null
+        return NeteaseArtist(
+            id = id,
+            name = item.optString("name").trim().ifEmpty { "未知歌手" },
+            avatarUrl = normalizeArtwork(
+                item.optString("picUrl").ifEmpty { item.optString("img1v1Url") }
+            ),
+            intro = item.optString("briefDesc").takeIf { it.isNotBlank() },
+            songCount = item.optInt("musicSize", item.optInt("songCount", 0)).coerceAtLeast(0),
+            albumCount = item.optInt("albumSize", item.optInt("albumCount", 0)).coerceAtLeast(0),
+            followed = item.optBoolean("followed", false)
+        )
+    }
+
+    private fun parseNeteaseArtistDetail(
+        artist: JSONObject,
+        root: JSONObject,
+        fallbackId: Long
+    ): NeteaseArtist {
+        val id = artist.optLong("id", fallbackId).takeIf { it > 0L } ?: fallbackId
+        return NeteaseArtist(
+            id = id,
+            name = artist.optString("name").trim().ifEmpty { "未知歌手" },
+            avatarUrl = normalizeArtwork(
+                artist.optString("avatar").ifEmpty {
+                    artist.optString("cover").ifEmpty {
+                        artist.optString("picUrl").ifEmpty { artist.optString("img1v1Url") }
+                    }
+                }
+            ),
+            intro = artist.optString("briefDesc").takeIf { it.isNotBlank() }
+                ?: root.optJSONObject("user")?.optString("description")?.takeIf { it.isNotBlank() },
+            songCount = artist.optInt("musicSize", artist.optInt("songCount", 0)).coerceAtLeast(0),
+            albumCount = artist.optInt("albumSize", artist.optInt("albumCount", 0)).coerceAtLeast(0),
+            followed = artist.optBoolean("followed", false)
+        )
+    }
+
+    private fun parseNeteaseAlbum(item: JSONObject?, fallbackId: Long = 0L): NeteaseAlbum? {
+        item ?: return null
+        val id = item.optLong("id", fallbackId).takeIf { it > 0L } ?: return null
+        val artistObj = item.optJSONObject("artist")
+        val artists = item.optJSONArray("artists")
+        val firstArtist = artists?.optJSONObject(0)
+        return NeteaseAlbum(
+            id = id,
+            name = item.optString("name").trim().ifEmpty { "未命名专辑" },
+            artistId = artistObj?.optLong("id", 0L)?.takeIf { it > 0L }
+                ?: firstArtist?.optLong("id", 0L)?.takeIf { it > 0L },
+            artistName = artistObj?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: firstArtist?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: "未知歌手",
+            coverUrl = normalizeArtwork(
+                item.optString("picUrl").ifEmpty {
+                    item.optString("blurPicUrl").ifEmpty { item.optString("coverImgUrl") }
+                }
+            ),
+            songCount = item.optInt("size", item.optInt("songCount", 0)).coerceAtLeast(0),
+            publishTime = item.optLong("publishTime", 0L).takeIf { it > 0L },
+            intro = item.optString("description").ifEmpty { item.optString("briefDesc") }
+                .takeIf { it.isNotBlank() }
+        )
     }
 
     private fun parseSong(song: JSONObject?): NeteaseSong? {
@@ -839,6 +1205,7 @@ object NeteaseRepository {
         }
 
         var lastMessage = "接口未返回播放地址"
+        var hadTransportFailure = false
         val levels = if (isVip) {
             NeteaseQuality.downgradeChain(requestedLevel)
         } else {
@@ -858,6 +1225,7 @@ object NeteaseRepository {
                 )
             } catch (e: IOException) {
                 lastMessage = e.message ?: lastMessage
+                hadTransportFailure = true
                 if (!isVip) break
                 continue
             }
@@ -890,7 +1258,10 @@ object NeteaseRepository {
                 return NeteaseResolvedUrl(url = fallback, level = "standard", trial = false)
             }
         }
-        throw IOException("网易云播放地址不可用: $lastMessage")
+        if (hadTransportFailure) {
+            throw IOException("网易云播放地址不可用: $lastMessage")
+        }
+        throw NeteaseSongUnavailableException("该歌曲暂无版权或可用音源")
     }
 
     /**

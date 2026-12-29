@@ -103,7 +103,6 @@
     <string name="page_discovery_title">New</string>
     <string name="page_search_title">Search</string>
     <string name="page_favorites_title">Favorites</string>
-    <string name="favorites_not_found">Kugou account favorites are disabled. Use NetEase Cloud Music.</string>
     <string name="discovery_coming_soon">New releases, charts and curated playlists are coming soon…</string>
     <string name="discovery_rank_title">Top Charts</string>
     <string name="discovery_rank_empty">No chart data available</string>

@@ -148,6 +148,7 @@ import yos.music.player.R
 import yos.music.player.code.MediaController
 import yos.music.player.data.objects.ArtistSongsObject
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.repositories.KugouArtistDetailData
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.ui.navigation.ArtistArtworkColors
@@ -176,7 +177,6 @@ import yos.music.player.data.objects.FollowedArtistsObject
 import yos.music.player.data.objects.KugouFollowedArtist
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.libraries.SettingsLibrary
-import android.util.Log
 import android.widget.Toast
 import yos.music.player.ui.widgets.basic.TitleBar
 import yos.music.player.ui.widgets.basic.FadeInContent
@@ -248,7 +248,7 @@ fun ArtistDetail(
     val scope = rememberCoroutineScope()
     val isDark = isFlamingoInDarkMode()
 
-    val account = KugouAccountState
+    val account = NeteaseAccountState
     val cachedDetail = remember(artistId, artistName) { ArtistPresentationCache.peek(artistId, artistName) }
     val detail = rememberPageData<KugouArtistDetailData?>("artist.detail") { cachedDetail }
     val resolvedId = rememberPageData("artist.resolvedId") { artistId?.takeIf { it.isNotBlank() } ?: cachedDetail?.artistId.orEmpty() }
@@ -428,8 +428,8 @@ fun ArtistDetail(
         label = "artistSmallTitle"
     )
 
-    LaunchedEffect(artistId, artistName, retry.value, account.userid) {
-        if (headerLoaded.value && loadedRetry.value == retry.value && headerAccount.value == account.userid) return@LaunchedEffect
+    LaunchedEffect(artistId, artistName, retry.value, account.userId) {
+        if (headerLoaded.value && loadedRetry.value == retry.value && headerAccount.value == account.userId) return@LaunchedEffect
         resolveError.value = null
         headerLoading.value = true
         headerLoaded.value = false
@@ -457,13 +457,13 @@ fun ArtistDetail(
                 ArtistPresentationCache.rememberBrief(briefDetail, artistName)
             }
             ArtistSongsObject.forArtist(id).ensureLoaded()
-            val result = ArtistPresentationCache.loadDetail(id, artistName, account.userid.orEmpty())
+            val result = ArtistPresentationCache.loadDetail(id, artistName, account.userId.orEmpty())
             ensureActive()
             detail.value = result
             hasHeaderDetail.value = result.songCount > 0 || result.albumCount > 0 || result.intro != null
-            isFollowed.value = ArtistPresentationCache.followed(id, account.userid.orEmpty()) ?: result.isFollowed
+            isFollowed.value = ArtistPresentationCache.followed(id, account.userId.orEmpty()) ?: result.isFollowed
             headerLoaded.value = true
-            headerAccount.value = account.userid
+            headerAccount.value = account.userId
             loadedRetry.value = retry.value
         } catch (e: CancellationException) {
             throw e
@@ -646,7 +646,7 @@ fun ArtistDetail(
             return
         }
         val id = resolvedId.value.takeIf { it.isNotBlank() } ?: return
-        val userId = account.userid
+        val userId = account.userId
         val followedArtist = KugouFollowedArtist(
             artistId = id,
             name = detail.value?.name?.takeIf { it.isNotBlank() } ?: artistName,
@@ -661,22 +661,27 @@ fun ArtistDetail(
         scope.launch {
             try {
                 val result = if (target) KugouRepository.followArtist(id) else KugouRepository.unfollowArtist(id)
-                if (account.userid == userId) result.onFailure {
+                if (account.userId == userId) result.onFailure {
                     isFollowed.value = !target
                     ArtistPresentationCache.setFollowed(id, userId.orEmpty(), !target)
                     FollowedArtistsObject.applyFollowChange(followedArtist, !target)
+                    Toast.makeText(
+                        context,
+                        it.message ?: context.getString(R.string.load_more_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
                 // 写成功：通知「关注歌手」列表页刷新（失败时不通知）
                 if (result.isSuccess) KugouSyncCoordinator.notifyArtistsChanged()
             } catch (e: CancellationException) {
-                if (account.userid == userId) {
+                if (account.userId == userId) {
                     isFollowed.value = !target
                     ArtistPresentationCache.setFollowed(id, userId.orEmpty(), !target)
                     FollowedArtistsObject.applyFollowChange(followedArtist, !target)
                 }
                 throw e
             } catch (_: Exception) {
-                if (account.userid == userId) {
+                if (account.userId == userId) {
                     isFollowed.value = !target
                     ArtistPresentationCache.setFollowed(id, userId.orEmpty(), !target)
                     FollowedArtistsObject.applyFollowChange(followedArtist, !target)

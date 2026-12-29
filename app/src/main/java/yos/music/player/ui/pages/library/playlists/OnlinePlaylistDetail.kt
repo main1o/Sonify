@@ -107,6 +107,7 @@ import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.CollectedPlaylistsObject
 import yos.music.player.data.objects.MyPlaylistsCache
 import yos.music.player.data.objects.PlaylistCoverCache
@@ -296,7 +297,7 @@ fun OnlinePlaylistDetail(
 
     fun toggleCollect() {
         if (collectionBusy) return
-        if (!KugouAccountState.isLoggedIn) {
+        if (!NeteaseAccountState.isLoggedIn) {
             navController.navigate(UI.Settings.NeteaseLogin)
             return
         }
@@ -334,6 +335,9 @@ fun OnlinePlaylistDetail(
                 }
             }
         }
+        CollectedPlaylistsObject.ensureLoaded()
+    }
+    LaunchedEffect(playlistId, NeteaseAccountState.userId) {
         CollectedPlaylistsObject.ensureLoaded()
     }
     // 首屏缓存键：来源 + 歌单 id（自有/推荐/挂起 id 命名空间不同）
@@ -1522,7 +1526,10 @@ fun OnlinePlaylistDetail(
  * 封面共享元素 key（入口卡片与详情页封面配对）。
  */
 internal fun validPlaylistCollectionGid(value: String?): String? =
-    value?.takeIf { playlistSourceIdentity(it) != null }
+    value?.takeIf {
+        playlistSourceIdentity(it) != null ||
+            (it.startsWith("netease:") && it.removePrefix("netease:").toLongOrNull() != null)
+    }
 
 internal fun sharedPlaylistCoverKey(
     source: PlaylistSelection.Source?,

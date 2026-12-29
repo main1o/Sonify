@@ -61,6 +61,7 @@ import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.FollowedArtistsObject
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.KugouFollowedArtist
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.ui.UI
@@ -84,9 +85,9 @@ import yos.music.player.ui.navigation.popBackStackSafely
  */
 @Composable
 fun OnlineArtists(navController: NavController) {
-    val account = KugouAccountState
+    val account = NeteaseAccountState
 
-    LaunchedEffect(account.isLoggedIn, KugouSyncCoordinator.artistsRevision.value) {
+    LaunchedEffect(account.isLoggedIn) {
         if (account.isLoggedIn) FollowedArtistsObject.ensureLoaded(force = true)
     }
     // 下拉刷新指示器：松手后由 loading 归零收起

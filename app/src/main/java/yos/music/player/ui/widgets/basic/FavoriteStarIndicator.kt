@@ -29,7 +29,6 @@ import yos.music.player.R
 import yos.music.player.data.libraries.FavPlayListLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.repositories.FavoriteRepository
-import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.NeteaseRepository
 import yos.music.player.data.repositories.MusicSource
 import yos.music.player.ui.navigation.LocalBackdropSecondaryText
@@ -94,7 +93,6 @@ fun rememberIsSongFavorite(
     val favoriteState = remember(source, key) {
         derivedStateOf {
             when (source) {
-                MusicSource.KUGOU -> KugouRepository.favoriteHashes.value.contains(key as String)
                 MusicSource.NETEASE -> NeteaseRepository.favoriteIds.value.contains(key as Long)
                 MusicSource.LOCAL -> FavPlayListLibrary.favUriSet.contains(key as Uri)
             }

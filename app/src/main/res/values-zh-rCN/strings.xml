@@ -103,7 +103,6 @@
     <string name="page_discovery_title">新发现</string>
     <string name="page_search_title">搜索</string>
     <string name="page_favorites_title">喜爱</string>
-    <string name="favorites_not_found">酷狗账号收藏功能已停用，请使用网易云音乐</string>
     <string name="discovery_coming_soon">新歌、排行榜与精选歌单即将到来…</string>
     <string name="discovery_rank_title">排行榜</string>
     <string name="discovery_rank_empty">暂无排行榜数据</string>

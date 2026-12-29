@@ -81,16 +81,16 @@ class FavoriteStarIndicatorTest {
     }
 
     @Test
-    fun favoriteKeyNormalizesKugouHashToLowercase() {
-        val song = testSong(mediaId = "kugou-online-AbCdEf123456")
+    fun favoriteKeyReturnsNeteaseSongId() {
+        val song = testSong(mediaId = "netease-online-411921901")
 
-        assertEquals(MusicSource.KUGOU, FavoriteRepository.sourceOf(song))
-        assertEquals("abcdef123456", FavoriteRepository.favoriteKey(song))
+        assertEquals(MusicSource.NETEASE, FavoriteRepository.sourceOf(song))
+        assertEquals(411921901L, FavoriteRepository.favoriteKey(song))
     }
 
     @Test
-    fun favoriteKeyReturnsNullForEmptyKugouHashOrMissingLocalUri() {
-        assertNull(FavoriteRepository.favoriteKey(testSong(mediaId = "kugou-online-")))
+    fun favoriteKeyReturnsNullForUnknownOnlineOrMissingLocalUri() {
+        assertNull(FavoriteRepository.favoriteKey(testSong(mediaId = "unsupported-online-1")))
         assertNull(FavoriteRepository.favoriteKey(testSong(mediaId = "local-1")))
     }
 

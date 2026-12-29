@@ -144,6 +144,7 @@ import yos.music.player.data.repositories.PlaybackRequestPurpose
 import yos.music.player.data.repositories.KugouQuality
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.NeteaseRepository
+import yos.music.player.data.repositories.NeteaseSongUnavailableException
 import yos.music.player.data.repositories.KugouRepository.withPlayableUri
 import yos.music.player.data.repositories.ListeningGradeTracker
 import yos.music.player.data.repositories.ListenReportService
@@ -3156,7 +3157,9 @@ class YosPlaybackService : MediaSessionService() {
                     // 在线歌曲 URL 解析/加载失败：按失败**类型**分别处理——逐首拦截时
                     // 跳下一首是对的，整账号鉴权失效时跳多少首都一样，应挂起退避而不是数满 10 首。
                     val failedItem = p.currentMediaItem
-                    if (failedItem?.mediaId?.startsWith("kugou-online-") == true) {
+                    if (failedItem?.mediaId?.startsWith("kugou-online-") == true ||
+                        failedItem?.mediaId?.startsWith("netease-online-") == true
+                    ) {
                         // 错误态下 hasNextMediaItem() 恒 false，改用队列索引判断是否还有下一首
                         val hasNext = if (p.repeatMode == REPEAT_MODE_ALL) {
                             p.mediaItemCount > 1
@@ -3686,7 +3689,10 @@ class YosPlaybackService : MediaSessionService() {
             chain.any { it is KugouVerificationRequiredException } -> OnlineFailureKind.VERIFICATION_REQUIRED
             chain.any { it is KugouSignatureRejectedException } -> OnlineFailureKind.SIGNATURE_REJECTED
             chain.any { it is KugouTokenRejectedException } -> OnlineFailureKind.TOKEN_REJECTED
-            chain.any { it is KugouRepository.KugouPlayBlockedException } -> OnlineFailureKind.BLOCKED
+            chain.any {
+                it is KugouRepository.KugouPlayBlockedException ||
+                    it is NeteaseSongUnavailableException
+            } -> OnlineFailureKind.BLOCKED
             chain.any {
                 it is InterruptedException ||
                     (it is kotlinx.coroutines.CancellationException &&
@@ -3720,8 +3726,12 @@ class YosPlaybackService : MediaSessionService() {
         OnlineFailureKind.TIMEOUT -> "网络超时"
         OnlineFailureKind.NETWORK -> "网络异常"
         OnlineFailureKind.BLOCKED -> generateSequence<Throwable>(error) { it.cause }
-            .filterIsInstance<KugouRepository.KugouPlayBlockedException>()
-            .firstOrNull()?.userReason ?: "暂无可用音源"
+            .filterIsInstance<NeteaseSongUnavailableException>()
+            .firstOrNull()?.message
+            ?: generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<KugouRepository.KugouPlayBlockedException>()
+                .firstOrNull()?.userReason
+            ?: "暂无可用音源"
         OnlineFailureKind.OTHER -> "播放失败"
     }
 

@@ -1308,52 +1308,14 @@ object KugouRepository {
         }
     }
 
-    /** 专辑搜索。对应 Rust GET /search/album（msearchcdn /api/v3/search/singer 同族），字段同族 /top/album。 */
+    /** 专辑搜索：网易云 cloudsearch type=10，映射回旧专辑展示模型。 */
     suspend fun searchAlbums(keyword: String, page: Int = 1, pageSize: Int = 20): Result<List<KugouNewAlbum>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().searchAlbums(keyword, page, pageSize).fold(
-                    onSuccess = { json ->
-                        val data = json.optJSONObject("data") ?: json
-                        val list = data.optJSONArray("info")
-                            ?: data.optJSONArray("list")
-                            ?: data.optJSONArray("albums")
-                        if (list == null) {
-                            return@fold Result.failure<List<KugouNewAlbum>>(
-                                IllegalStateException("专辑搜索响应缺少列表")
-                            )
-                        }
-                        val albums = (0 until list.length()).mapNotNull { i ->
-                            runCatching {
-                                val a = list.getJSONObject(i)
-                                val albumId = a.optString("albumid", a.optString("album_id"))
-                                val name = stripSearchHighlight(
-                                    a.optString("albumname", a.optString("album_name"))
-                                )
-                                if (albumId.isEmpty() || name.isEmpty()) return@runCatching null
-                                KugouNewAlbum(
-                                    albumId = albumId,
-                                    name = name,
-                                    singerName = stripSearchHighlight(
-                                        a.optString("singername", a.optString("author_name", ""))
-                                    ),
-                                    coverUrl = resolveArtworkUrl(
-                                        a.optString("imgurl", a.optString("sizable_cover", ""))
-                                    ) ?: "",
-                                    songCount = a.optInt("songcount", a.optInt("song_count", 0)),
-                                    publishTime = a.optString("publishtime", a.optString("publish_date", ""))
-                                        .takeIf { it.isNotEmpty() }
-                                )
-                            }.getOrNull()
-                        }
-                        Result.success(albums)
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "searchAlbums exception", e)
-                Result.failure(e)
-            }
+            NeteaseRepository.searchAlbums(
+                keyword = keyword,
+                limit = pageSize.coerceAtLeast(1),
+                offset = ((page - 1).coerceAtLeast(0)) * pageSize
+            ).map { list -> list.map { it.toKugouNewAlbum() } }
         }
 
     /** 艺人专辑分页（供「专辑」大全页滚动加载）。真实上游路由已按 author_id 归属查询。 */
@@ -1363,6 +1325,18 @@ object KugouRepository {
         page: Int = 1,
         pageSize: Int = 30
     ): Result<ArtistAlbumPage> = withContext(Dispatchers.IO) {
+        neteaseEntityId(artistId)?.let { id ->
+            return@withContext NeteaseRepository.fetchArtistAlbums(
+                artistId = id,
+                limit = pageSize.coerceAtLeast(1),
+                offset = ((page - 1).coerceAtLeast(0)) * pageSize
+            ).map { list ->
+                ArtistAlbumPage(
+                    albums = list.map { it.toKugouNewAlbum() },
+                    rawCount = list.size
+                )
+            }
+        }
         try {
             KugouApiService.getInstance().getArtistAlbums(artistId, page, pageSize).fold(
                 onSuccess = { json ->
@@ -1427,29 +1401,14 @@ object KugouRepository {
     ): Result<List<KugouNewAlbum>> = getArtistAlbumPage(artistId, artistName).map { it.albums }
 
 
-    /** 歌单搜索。对应 Rust GET /search/special（mobilecdnbj /api/v3/search/special）。 */
+    /** 歌单搜索：网易云 cloudsearch type=1000，映射回旧歌单展示模型。 */
     suspend fun searchSpecials(keyword: String, page: Int = 1, pageSize: Int = 20): Result<List<KugouPlaylistBrief>> =
         withContext(Dispatchers.IO) {
-            try {
-                KugouApiService.getInstance().searchSpecial(keyword, page, pageSize).fold(
-                    onSuccess = { json ->
-                        val playlists = parseSpecialPlaylists(json, ::resolveArtworkUrl)
-                        if (playlists.isEmpty() && specialPlaylistListArray(json) == null) {
-                            return@fold Result.failure<List<KugouPlaylistBrief>>(
-                                IllegalStateException("歌单搜索响应缺少列表")
-                            )
-                        }
-                        // 证据链：gcid 是否为 collection_ 串决定了详情页 /playlist/track/all
-                        // 会不会回 502/20010；下次复现可直接从 logcat 自证。
-                        Log.d(TAG, "/search/special gcid sample: ${playlists.firstOrNull()?.globalCollectionId}")
-                        Result.success(playlists)
-                    },
-                    onFailure = { e -> Result.failure(e) }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "searchSpecials exception", e)
-                Result.failure(e)
-            }
+            NeteaseRepository.searchPlaylists(
+                keyword = keyword,
+                limit = pageSize.coerceAtLeast(1),
+                offset = ((page - 1).coerceAtLeast(0)) * pageSize
+            ).map { list -> list.map { it.toKugouPlaylistBrief() } }
         }
 
     // ---------- 排行榜（Discovery；协议对齐 md3Music KugouRankList / getRankAudio） ----------
@@ -1709,6 +1668,10 @@ object KugouRepository {
      * songCount 真机实测 /album/detail 无 songcount 字段，返回 0；详情页以实际加载歌曲数为准。
      */
     suspend fun getAlbumDetail(albumId: String): Result<KugouAlbumDetail> = withContext(Dispatchers.IO) {
+        neteaseEntityId(albumId)?.let { id ->
+            return@withContext NeteaseRepository.fetchAlbumDetail(id)
+                .map { it.toKugouAlbumDetail() }
+        }
         try {
             KugouApiService.getInstance().getAlbumDetail(albumId).fold(
                 onSuccess = { json ->
@@ -1779,6 +1742,10 @@ object KugouRepository {
      * → data.songs[] 扁平结构，duration 实测毫秒；末页不足 30 即停，上限 100 页防异常翻页。
      */
     suspend fun getAlbumSongs(albumId: String): Result<List<KugouNewSong>> = withContext(Dispatchers.IO) {
+        neteaseEntityId(albumId)?.let { id ->
+            return@withContext NeteaseRepository.fetchAlbumSongs(id)
+                .map { list -> list.map { it.toKugouNewSong() } }
+        }
         try {
             val api = KugouApiService.getInstance()
             val all = mutableListOf<KugouNewSong>()
@@ -4161,73 +4128,22 @@ object KugouRepository {
             }
         }
 
-    /**
-     * 歌手搜索（激活 /search/artist 死代码；对齐 Dart searchArtists）。
-     * 实测 data 直接为数组（兼容 {info:[...]} 包裹形态），头像字段多变走宽容回退。
-     */
-    suspend fun searchArtists(keyword: String): Result<List<KugouArtistBrief>> = withContext(Dispatchers.IO) {
-        try {
-            KugouApiService.getInstance().searchArtists(keyword).fold(
-                onSuccess = { json ->
-                    val data = json.opt("data")
-                    // 上游 /api/v3/search/singer 命中为零时返回 {"status":1,"data":null}（不是空数组），
-                    // 且它对“外国歌手的中文译名”不做纠错（库内存的是原名，如 宇多田ヒカル），
-                    // 因此中译名搜索会稳定命中零条。这里把 data 为 null/缺失一律当作“无结果”，
-                    // 让调用方落到 empty 空态，而不是误报“请求失败”。
-                    val arr = when (data) {
-                        is JSONArray -> data
-                        is JSONObject -> data.optJSONArray("info") ?: data.optJSONArray("artists")
-                        else -> null
-                    } ?: return@fold Result.success<List<KugouArtistBrief>>(emptyList())
-                    val artists = (0 until arr.length()).mapNotNull { i ->
-                        runCatching {
-                            val a = arr.getJSONObject(i)
-                            val id = a.optString("singerid", a.optString("artist_id", ""))
-                                .ifEmpty { a.optString("AuthorID", a.optString("author_id", "")) }
-                            val name = stripSearchHighlight(
-                                a.optString("singername", a.optString("author_name", ""))
-                                    .ifEmpty { a.optString("name", "") }
-                            )
-                            if (id.isEmpty() || name.isEmpty()) return@runCatching null
-                            KugouArtistBrief(
-                                singerId = id,
-                                name = name,
-                                avatarUrl = resolveArtworkUrl(
-                                    a.optString("sizable_avatar")
-                                        .ifEmpty { a.optString("imgurl") }
-                                        .ifEmpty { a.optString("avatar") }
-                                        .ifEmpty { a.optString("img") }
-                                        .ifEmpty { a.optString("pic") }
-                                )
-                            )
-                        }.getOrNull()
-                    }
-                    Result.success(artists)
-                },
-                onFailure = { e -> Result.failure(e) }
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "searchArtists exception", e)
-            Result.failure(e)
+    /** 歌手搜索：网易云 cloudsearch type=100，id 加 netease: 前缀供详情页分流。 */
+    suspend fun searchArtists(keyword: String): Result<List<KugouArtistBrief>> =
+        withContext(Dispatchers.IO) {
+            NeteaseRepository.searchArtists(keyword, limit = 30, offset = 0)
+                .map { list -> list.map { it.toKugouArtistBrief() } }
         }
-    }
 
-    /**
-     * 按歌手名经「歌曲搜索」反查 singerid：兜底 /search/artist 零命中的场景
-     * （该接口不做繁简/译名归一化，且对新歌手/外国艺人稳定返回 data:null，如 SIENNA SPIRO）。
-     *
-     * 歌曲搜索结果自带歌手 id（`Singers[]`，实测 `song_search_v2` / `complexsearch/v4` 同形态），
-     * 由 [parseSearchSong] 解析时登记进侧表，这里按「命中歌曲的 hash → 歌手列表」逐个精确匹配。
-     * 依赖上述登记动作，二者须同版本发布。
-     */
+    /** 按歌手名从网易云搜索结果中选精确匹配项。 */
     suspend fun searchArtistBySongSearch(keyword: String, pageSize: Int = 20): KugouArtistBrief? =
         withContext(Dispatchers.IO) {
-            val songs = searchSongs(keyword, 1, pageSize).getOrNull().orEmpty()
-            val id = selectArtistIdForName(songs.mapNotNull { performersFor(it.hash) }, keyword)
-                ?: return@withContext null
-            // name 用原始 keyword（干净显示名）：上游命中项可能带 <em>，且它会进
-            // ArtistPresentationCache 的别名表与 Hero 标题回退。
-            KugouArtistBrief(singerId = id.toString(), name = keyword, avatarUrl = null)
+            val matches = NeteaseRepository.searchArtists(keyword, limit = pageSize, offset = 0)
+                .getOrNull()
+                .orEmpty()
+            val exact = matches.firstOrNull { it.name.equals(keyword, ignoreCase = true) }
+                ?: matches.firstOrNull()
+            exact?.toKugouArtistBrief()
         }
 
     /**
@@ -4235,6 +4151,10 @@ object KugouRepository {
      * GET /artist/detail?id= → data 数组取第一个；关注态仅登录时有值。
      */
     suspend fun getArtistDetail(artistId: String): Result<KugouArtistDetailData> = withContext(Dispatchers.IO) {
+        neteaseEntityId(artistId)?.let { id ->
+            return@withContext NeteaseRepository.fetchArtistDetail(id)
+                .map { it.toKugouArtistDetailData() }
+        }
         try {
             KugouApiService.getInstance().getArtistDetail(artistId).fold(
                 onSuccess = { json ->
@@ -4299,6 +4219,19 @@ object KugouRepository {
         pageSize: Int = 30,
         sort: String = ""
     ): Result<ArtistAudioPage> = withContext(Dispatchers.IO) {
+        neteaseEntityId(artistId)?.let { id ->
+            return@withContext NeteaseRepository.fetchArtistSongs(
+                artistId = id,
+                limit = pageSize.coerceAtLeast(1),
+                offset = ((page - 1).coerceAtLeast(0)) * pageSize,
+                order = sort.ifBlank { "hot" }
+            ).map { list ->
+                ArtistAudioPage(
+                    songs = list.map { it.toKugouNewSong() },
+                    rawCount = list.size
+                )
+            }
+        }
         try {
             KugouApiService.getInstance().getArtistAudios(artistId, page, pageSize, sort).fold(
                 onSuccess = { json ->
@@ -4329,11 +4262,17 @@ object KugouRepository {
 
     /** 关注歌手。需登录（token/userid 经 authHeader() cookie 带入）。 */
     suspend fun followArtist(artistId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        neteaseEntityId(artistId)?.let { id ->
+            return@withContext NeteaseRepository.setArtistFollow(id, true)
+        }
         KugouApiService.getInstance().followArtist(artistId).map { }
     }
 
     /** 取关歌手。需登录（token/userid 经 authHeader() cookie 带入）。 */
     suspend fun unfollowArtist(artistId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        neteaseEntityId(artistId)?.let { id ->
+            return@withContext NeteaseRepository.setArtistFollow(id, false)
+        }
         KugouApiService.getInstance().unfollowArtist(artistId).map { }
     }
 

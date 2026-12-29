@@ -38,6 +38,7 @@ import yos.music.player.data.repositories.QualityTrace
 import yos.music.player.data.repositories.QualityVerdict
 import yos.music.player.data.repositories.KugouRepository
 import yos.music.player.data.repositories.NeteaseRepository
+import yos.music.player.data.repositories.NeteaseSongUnavailableException
 import yos.music.player.data.repositories.PlaybackRequestPurpose
 import yos.music.player.data.repositories.KugouNotLoggedInException
 import yos.music.player.data.repositories.KugouVerificationRequiredException
@@ -448,7 +449,8 @@ class KugouResolvingDataSource(
         if (KugouUpstreamError.hasAuthInvalidCause(e) || isBlockedByUpstream(e) ||
             generateSequence<Throwable>(e) { it.cause }.any {
                 it is KugouNotLoggedInException || it is KugouVerificationRequiredException ||
-                    it is KugouSignatureRejectedException || it is KugouTokenRejectedException
+                    it is KugouSignatureRejectedException || it is KugouTokenRejectedException ||
+                    it is NeteaseSongUnavailableException
             }
         ) {
             Loader.UnexpectedLoaderException(e)

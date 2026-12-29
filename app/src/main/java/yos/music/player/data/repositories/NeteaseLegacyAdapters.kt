@@ -1,6 +1,9 @@
 package yos.music.player.data.repositories
 
 import android.net.Uri
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import yos.music.player.data.libraries.YosMediaItem
 
 /** 旧布局里的 Kugou* 模型仅作为通用展示壳，hash 用 `netease:<id>` 标记真实音源。 */
@@ -10,6 +13,61 @@ internal fun neteaseSongIdFromHash(hash: String?): Long? {
     if (hash.isNullOrEmpty() || !hash.startsWith(NETEASE_SONG_HASH_PREFIX)) return null
     return hash.removePrefix(NETEASE_SONG_HASH_PREFIX).toLongOrNull()?.takeIf { it > 0L }
 }
+
+internal fun neteaseEntityId(value: String?): Long? =
+    value?.takeIf { it.startsWith("netease:") }
+        ?.removePrefix("netease:")
+        ?.toLongOrNull()
+        ?.takeIf { it > 0L }
+
+internal fun NeteaseArtist.toKugouArtistBrief(): KugouArtistBrief = KugouArtistBrief(
+    singerId = "netease:$id",
+    name = name,
+    avatarUrl = avatarUrl
+)
+
+internal fun NeteaseAlbum.toKugouNewAlbum(): KugouNewAlbum = KugouNewAlbum(
+    albumId = "netease:$id",
+    name = name,
+    singerName = artistName,
+    coverUrl = coverUrl.orEmpty(),
+    songCount = songCount,
+    publishTime = publishTime?.let {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(it))
+    }
+)
+
+internal fun NeteasePlaylist.toKugouPlaylistBrief(): KugouPlaylistBrief = KugouPlaylistBrief(
+    specialId = id,
+    globalCollectionId = "netease:$id",
+    name = name,
+    cover = coverUrl,
+    songCount = trackCount
+)
+
+internal fun NeteaseArtist.toKugouArtistDetailData(): KugouArtistDetailData = KugouArtistDetailData(
+    artistId = "netease:$id",
+    name = name,
+    avatarUrl = avatarUrl,
+    intro = intro,
+    songCount = songCount,
+    albumCount = albumCount,
+    isFollowed = followed
+)
+
+internal fun NeteaseAlbum.toKugouAlbumDetail(): KugouAlbumDetail = KugouAlbumDetail(
+    albumId = "netease:$id",
+    name = name,
+    artistName = artistName,
+    coverUrl = coverUrl.orEmpty(),
+    intro = intro,
+    publishDate = publishTime?.let {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(it))
+    },
+    songCount = songCount,
+    artistId = artistId?.let { "netease:$it" },
+    artists = artistId?.let { listOf(AlbumArtist("netease:$it", artistName)) }.orEmpty()
+)
 
 internal fun NeteaseSong.toKugouNewSong(): KugouNewSong = KugouNewSong(
     hash = "$NETEASE_SONG_HASH_PREFIX$id",

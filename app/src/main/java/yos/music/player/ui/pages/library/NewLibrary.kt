@@ -306,14 +306,16 @@ fun NewLibrary(
     // 记录当前从本页触发播放的集合 key（配合全局 isPlaying 状态同步网格右下角的播放/暂停图标）
     var activeCollectionPlayKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(showOnline, isLoggedIn, accountUserid, authVersion) {
+    LaunchedEffect(showOnline, isLoggedIn, neteaseLoggedIn, accountUserid, authVersion) {
         if (!showOnline) return@LaunchedEffect
         DiscoveryObject.ensureFresh()
         PersonalFmObject.ensureLoaded()
-        if (isLoggedIn) {
+        if (neteaseLoggedIn) {
             FollowedArtistsObject.ensureLoaded()
             CollectedAlbumsObject.ensureLoaded()
             CollectedPlaylistsObject.ensureLoaded()
+        }
+        if (isLoggedIn) {
             UserPlaylistsObject.ensureLoaded()
             KugouProfileRepository.ensureLoaded()
         } else {
@@ -401,7 +403,7 @@ fun NewLibrary(
     val recentSongs = remember(recentSongsRaw) { recentSongsRaw.take(10) }
     val onlineArtistsSort = SettingsLibrary.OnlineArtistsSort
     val onlineArtistsDescending = SettingsLibrary.OnlineArtistsDescending
-    val rawFollowedArtists = if (isLoggedIn) FollowedArtistsObject.artists.value else emptyList()
+    val rawFollowedArtists = if (neteaseLoggedIn) FollowedArtistsObject.artists.value else emptyList()
     val followedArtists = remember(rawFollowedArtists, onlineArtistsSort, onlineArtistsDescending) {
         sortAndIndexLibraryItems(
             items = rawFollowedArtists,
@@ -414,7 +416,7 @@ fun NewLibrary(
 
     val collectedAlbumsSort = SettingsLibrary.CollectedAlbumsSort
     val collectedAlbumsDescending = SettingsLibrary.CollectedAlbumsDescending
-    val rawCollectedAlbums = if (isLoggedIn) CollectedAlbumsObject.albums.value else emptyList()
+    val rawCollectedAlbums = if (neteaseLoggedIn) CollectedAlbumsObject.albums.value else emptyList()
     val collectedAlbums = remember(rawCollectedAlbums, collectedAlbumsSort, collectedAlbumsDescending) {
         sortAndIndexLibraryItems(
             items = rawCollectedAlbums,

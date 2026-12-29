@@ -133,7 +133,6 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
         runCatching {
             yos.music.player.data.objects.KugouAccountState.isLoggedIn
             yos.music.player.data.objects.NeteaseAccountState.isLoggedIn
-            yos.music.player.data.repositories.KugouRepository.favoriteHashes.value
             yos.music.player.data.objects.SearchObject.status.value
             yos.music.player.data.objects.DiscoveryObject.status.value
             yos.music.player.data.objects.KugouVipState.isSignedToday()
@@ -213,6 +212,8 @@ class YosBasicApplication : Application(), ImageLoaderFactory {
             appIoScope.launch {
                 if (yos.music.player.native.KugouApiService.isLoggedIn()) {
                     runCatching { yos.music.player.data.objects.UserPlaylistsObject.ensureLoaded() }
+                }
+                if (yos.music.player.data.objects.NeteaseAccountState.isLoggedIn) {
                     runCatching { yos.music.player.data.objects.FollowedArtistsObject.ensureLoaded() }
                     runCatching { yos.music.player.data.objects.CollectedAlbumsObject.ensureLoaded() }
                     runCatching { yos.music.player.data.objects.CollectedPlaylistsObject.ensureLoaded() }

@@ -40,8 +40,7 @@ import yos.music.player.ui.widgets.basic.Title
 /**
  * 底栏「喜欢」Tab 根页：网易云账号的「我喜欢的音乐」歌单。
  *
- * 之前这里读取酷狗系统歌单，酷狗登录移除后会显示停用提示；现在改为
- * 网易云 user/playlist → specialType=5 → 歌单曲目，并同步 red-heart id 缓存。
+ * 数据链：网易云 user/playlist → specialType=5 → 歌单曲目，并同步红心 id 缓存。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable

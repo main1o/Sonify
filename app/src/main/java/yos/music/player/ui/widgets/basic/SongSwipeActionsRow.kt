@@ -61,8 +61,6 @@ import yos.music.player.code.MediaController
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.libraries.defaultTitle
 import yos.music.player.data.repositories.FavoriteRepository
-import yos.music.player.data.repositories.MusicSource
-import yos.music.player.native.KugouApiService
 import yos.music.player.ui.theme.isFlamingoInDarkMode
 import yos.music.player.ui.widgets.mochi.LocalMochiToast
 import yos.music.player.ui.widgets.mochi.MochiHapticProfile
@@ -230,17 +228,6 @@ fun SongSwipeableWrapper(
     fun performFavoriteToggle(wasFavorite: Boolean) {
         val wantFavorite = !wasFavorite
         scope.launch {
-            if (FavoriteRepository.sourceOf(music) == MusicSource.KUGOU && !KugouApiService.isLoggedIn()) {
-                val res = if (wantFavorite) {
-                    FavoriteRepository.addFavorite(music)
-                } else {
-                    FavoriteRepository.removeFavorite(music)
-                }
-                val errMsg = res.exceptionOrNull()?.message
-                    ?: context.getString(R.string.song_menu_favorite_failed)
-                toast?.show(title = errMsg, subtitle = songTitle)
-                return@launch
-            }
             val toastTitle = context.getString(
                 if (wantFavorite) R.string.swipe_toast_favorited else R.string.swipe_toast_unfavorited
             )

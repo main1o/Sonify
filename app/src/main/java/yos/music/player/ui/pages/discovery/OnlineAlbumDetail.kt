@@ -88,6 +88,7 @@ import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.libraries.YosMediaItem
 import yos.music.player.data.objects.CollectedAlbumsObject
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.OnlineAlbumObject
 import yos.music.player.data.objects.OnlineAlbumCache
 import yos.music.player.data.repositories.AlbumArtist
@@ -210,7 +211,7 @@ fun OnlineAlbumDetail(
     // 收藏 = 酷狗账号下一条 source=2 的「专辑收藏」条目（/playlist/add type=1&source=2），
     // 属于账号云端数据（官方 App 同账号可见）。状态来自 CollectedAlbumsObject
     // （MMKV 快照 + /user/playlist），点击乐观翻转，失败回滚并提示。
-    val account = KugouAccountState
+    val account = NeteaseAccountState
     val collected = CollectedAlbumsObject.contains(album.albumId, album.name)
     var collectBusy by remember("OnlineAlbumDetail_collectBusy") { mutableStateOf(false) }
     // 列表还没加载完时按钮先禁用（半透明），避免「先 + 后 ✓」的闪变。

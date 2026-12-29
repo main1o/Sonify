@@ -40,6 +40,7 @@ import yos.music.player.R
 import yos.music.player.data.libraries.SettingsLibrary
 import yos.music.player.data.objects.CollectedAlbumsObject
 import yos.music.player.data.objects.KugouAccountState
+import yos.music.player.data.objects.NeteaseAccountState
 import yos.music.player.data.objects.KugouCollectedAlbum
 import yos.music.player.data.objects.KugouSyncCoordinator
 import yos.music.player.data.objects.OnlineAlbumObject
@@ -86,11 +87,11 @@ fun CollectedAlbums(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
-    val account = KugouAccountState
+    val account = NeteaseAccountState
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(account.isLoggedIn, KugouSyncCoordinator.albumsRevision.value) {
+    LaunchedEffect(account.isLoggedIn) {
         if (account.isLoggedIn) CollectedAlbumsObject.ensureLoaded()
     }
 
